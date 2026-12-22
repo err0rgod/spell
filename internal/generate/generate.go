@@ -241,8 +241,15 @@ func verifyExisting(ctx context.Context, root, digest string) error {
 // HashDir returns a deterministic SHA-256 digest of all files under dir,
 // along with the file count and total bytes. Paths are sorted and hashed with
 // their slash-normalized relative names so the digest is stable across
-// operating systems.
+// operating systems. A missing directory hashes as empty.
 func HashDir(dir string) (digest string, files int, total int64, err error) {
+	if _, statErr := os.Stat(dir); statErr != nil {
+		if os.IsNotExist(statErr) {
+			sum := sha256.Sum256(nil)
+			return hex.EncodeToString(sum[:]), 0, 0, nil
+		}
+		return "", 0, 0, statErr
+	}
 	var paths []string
 	err = filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {

@@ -195,7 +195,14 @@ func StripAgentBlocks(s string) string {
 		}
 		isMarker := false
 		for _, marker := range agentMarkers {
-			if strings.HasPrefix(trimmed, marker) {
+			if marker == "Tip: Using an AI coding agent?" {
+				if strings.HasPrefix(trimmed, marker) {
+					isMarker = true
+					break
+				}
+				continue
+			}
+			if trimmed == marker {
 				isMarker = true
 				break
 			}
@@ -274,7 +281,7 @@ func VersionFromText(text string) string {
 		fields := strings.Fields(line)
 		for _, f := range fields {
 			if len(f) > 0 && (f[0] == 'v' || isVersionChar(f[0])) && strings.Count(f, ".") >= 1 && !strings.ContainsAny(f, "=:()[]{}|<>") {
-				return strings.TrimPrefix(f, "v")
+				return strings.TrimRight(strings.TrimPrefix(f, "v"), ",;")
 			}
 		}
 	}
