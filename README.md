@@ -1,12 +1,12 @@
 # Spell
 
-Spell is a command companion for terminal tools. One programmatically generated
-SQLite spellbook powers deterministic offline search, token-aware autocomplete,
-an embedded web app, and an optional grounded "cast" agent that can run
-validated commands.
+Spell is a command companion for terminal tools. Programmatically generated
+per-tool SQLite spellbook packs power deterministic offline search,
+token-aware autocomplete, an embedded web app, and an optional grounded "cast"
+agent that can run validated commands.
 
 ```
-spell "undo last commit"          deterministic search across every indexed tool
+spell "undo last commit"          deterministic search across every installed tool
 spell git commit --amend          command anatomy for the exact command
 spell cast "deploy my app"        grounded proposal, validated against the spellbook
 spell cast "rollback" -r          proposal + guarded execution with confirmation
@@ -17,15 +17,18 @@ spell                             interactive mode with inline ghost-text comple
 ## Why Spell
 
 - **One source of truth.** Every command, flag, and example shown to a user or
-  an agent comes from a generated SQLite spellbook, built from real CLI help
-  and models by per-tool adapters. Nothing is invented.
+  an agent comes from a generated SQLite spellbook pack, built from real CLI
+  help and models by per-tool adapters. Nothing is invented.
 - **Lookup is deterministic and offline.** Search, autocomplete, and the web
   app never call an LLM or the network. FTS5 plus deterministic rescoring,
-  an intent lexicon, and bounded typo correction produce stable results.
-- **Cast is the only network path.** `spell cast "goal"` retrieves spellbook
-  entries, asks an OpenAI-compatible model to choose among them, and rejects
-  any command that is not grounded in the retrieved entries. Without an API
-  key everything else keeps working.
+  an intent lexicon, and bounded typo correction produce stable results across
+  every installed pack.
+- **Network use is explicit.** `spell add` and `spell update` download verified
+  tool packs (or install from a local source directory), and `spell cast "goal"`
+  retrieves spellbook entries, asks an OpenAI-compatible model to choose among
+  them, and rejects any command that is not grounded in the retrieved entries.
+  Search and lookup never call the network, and without an API key everything
+  else keeps working.
 - **Execution is guarded.** Commands run as argv, never through a shell, and
   only after display plus confirmation. Destructive commands require typing
   `yes` interactively, and `--yes` never allows a destructive command unless
@@ -40,9 +43,18 @@ go build ./cmd/spell          # build the spell binary
 go test ./...                 # run the full test suite
 ```
 
-The first run extracts the embedded spellbook to the user cache directory.
-`SPELL_SPELLBOOK=/path/to/spellbook.db` overrides the database path for
-development.
+The spell binary embeds the pack manifest and the small bootstrap packs (git and
+curl by default). Larger tools are installed on demand with `spell add`; see
+[Tool packs](#tool-packs). Bootstrap packs are extracted to
+`os.UserCacheDir()/spell/bootstrap`.
+
+Environment overrides:
+
+| Variable | Effect |
+| --- | --- |
+| `SPELL_PACKS_DIR` | installed packs directory (default `os.UserConfigDir()/spell/packs`) |
+| `SPELL_PACKS_URL` | pack source URL or local directory (default `https://github.com/err0rgod/spell/releases/latest/download`) |
+| `SPELL_SPELLBOOK` | path to one SQLite database for development; bypasses installed and bootstrap packs |
 
 ## Command line
 
@@ -54,6 +66,10 @@ development.
 | `spell cast "goal"` | grounded proposal from the cast agent |
 | `spell cast "goal" -r` | display, confirm, then run proposed commands |
 | `spell web --addr :7777` | embedded web app |
+| `spell list` | list bootstrap, installed, and available tool packs |
+| `spell add <tool>...` | download, verify, and install tool packs from the pack source |
+| `spell remove <tool>...` | remove installed packs (bootstrap packs cannot be removed) |
+| `spell update [tool...]` | reinstall installed packs from the pack source (all when omitted) |
 
 Flags are parsed anywhere on the line:
 
@@ -61,8 +77,35 @@ Flags are parsed anywhere on the line:
 - `-r`, `--run`: run proposed commands after display and confirmation.
 - `--yes`: assume yes for non-destructive commands.
 - `--allow-destructive`: additionally permit destructive commands under `--yes`.
-- `-t/--tool ID`, `-n/--limit N`, `--json`: search controls.
+- `-t/--tool ID`, `-n/--limit N`: search controls.
+- `--json`: JSON output for search, `spell list`, and `spell add`.
+- `--source URL_OR_DIR`: pack source for `add` and `update`; overrides
+  `SPELL_PACKS_URL`.
 - `--addr ADDR`: listen address for the web app.
+
+## Tool packs
+
+The spellbook is split into one SQLite pack per tool. The binary embeds only
+`git` and `curl` as bootstrap packs; everything else is available from the pack
+source and installed on demand.
+
+```
+spell list                                  # bootstrap, installed, and available packs
+spell add gh docker aws                     # install packs by tool ID or name
+spell add gh --source ./packs-source        # install from a local directory with packs.json
+spell update                                # reinstall all installed packs
+spell remove docker                         # remove an installed pack
+```
+
+A local source directory must contain `packs.json` and the `.db.gz` pack files
+at its top level, the same layout published in GitHub release assets. `spell
+add` and `spell update` verify each pack's SHA-256, size, schema version, and
+single advertised tool before installing it; packs already current at the
+source are skipped, and bootstrap packs are never downloaded or removed.
+
+Lookup stays offline. If you address a tool that is not installed, for example
+`spell gh pr create`, Spell exits with status 1 and prints the `spell add gh`
+command instead of searching or downloading anything.
 
 ## Cast policy
 
@@ -97,34 +140,59 @@ The config file lives at `os.UserConfigDir()/spell/config.json`
 
 ## Spellbook generation
 
-The snapshot is generated from committed fixtures:
+`tools/spellgen` builds one gzip SQLite pack per tool from committed fixtures,
+plus the manifest and the embedded bootstrap copies:
 
 ```
-go run ./tools/spellgen                  # rebuild spellbookdata/spellbook.db.gz
-go run ./tools/spellgen -check           # verify the committed snapshot is current
-go run ./tools/spellgen -refresh -only git,gh    # recapture fixtures from local binaries
+go run ./tools/spellgen                  # rebuild spellbookdata/packs/*.db.gz, packs.json, bootstrap/
+go run ./tools/spellgen -check           # verify committed packs match fixtures and manifest
+go run ./tools/spellgen -refresh -only git,gh    # recapture fixtures from local binaries, then build
+go run ./tools/spellgen -bootstrap git,curl      # choose which packs are embedded (default git,curl)
 go run ./tools/spellgen -only awscli -json       # machine-readable summary
 ```
 
-Generation is deterministic: the same fixtures always produce the same
-logical digest, and `spell` warns if the embedded snapshot is older than the
-fixtures. `--refresh` is the only code path that runs external binaries, and
-it is never used at runtime.
+Generator flags: `-check`, `-refresh`, `-only`, `-skip`, `-bootstrap`, `-json`,
+`-quiet`, `-root`.
+
+It writes:
+
+- `spellbookdata/packs/<tool>.db.gz`: one pack per registered adapter.
+- `spellbookdata/packs.json`: manifest with `schema_version`,
+  `generator_version`, the `bootstrap` tool list, and one entry per pack
+  (`tool`, `name`, `version`, `entries`, `file`, `size`, `sha256`, `digest`,
+  `bootstrap`).
+- `spellbookdata/bootstrap/<tool>.db.gz`: copies of the bootstrap packs that
+  `spellbookdata` embeds in the binary.
+
+`-check` fails if the manifest digest does not match the fixtures, a pack file
+is missing or its SHA-256 differs from the manifest, a pack does not open with
+the current schema version or logical digest, a pack does not contain exactly
+its advertised tool, or a bootstrap copy differs from its pack. CI runs
+`go run ./tools/spellgen -check`, and the release workflow uploads
+`spellbookdata/packs/*.db.gz` and `spellbookdata/packs.json` as release assets
+alongside the cross-platform binaries so `spell add` can install them.
+`scripts/publish-packs.sh` does the same upload manually for an existing or new
+release.
+
+Generation is deterministic: the same fixtures always produce the same logical
+digest. `--refresh` is the only generator code path that runs external
+binaries, and it is never used at runtime.
 
 ## Indexed tools
 
-Adapter coverage as shipped in `spellbookdata/spellbook.db.gz`:
+Adapter coverage across the 19 available packs in `spellbookdata/packs/`
+(bootstrap packs are embedded in the binary and marked below):
 
 | Tool | Source | Scope |
 | --- | --- | --- |
-| git | local `git help -a` + per-command `-h` | root plus 164 porcelain and common plumbing commands |
+| git (bootstrap) | local `git help -a` + per-command `-h` | root plus 164 porcelain and common plumbing commands |
 | aws | botocore 1.44.18 service models | all 455 service groups; operations expanded for 55 commonly used services |
 | cloudflare | local CLI help tree (1.0.0-rc.7) | 800 commands across top-level and nested paths |
 | render | local CLI help tree (2.44.0) | full command tree, 137 commands |
 | gh | local CLI help tree (2.106.0) | full command tree, 244 commands |
 | docker | local CLI help tree (29.10.2) | full tree including compose and buildx, 508 commands |
 | kubectl | local CLI help tree (v1.36.1) | full command tree, 109 commands |
-| curl | `curl --help all` (8.23.0) | root command with all 273 flags |
+| curl (bootstrap) | `curl --help all` (8.23.0) | root command with all 273 flags |
 | terraform | pinned binary help (1.17.3) | commands plus state and workspace subcommands, single-dash flags |
 | vercel | captured CLI help (69.7.0) | full command tree, 741 commands |
 | netlify | captured CLI help (27.33.0) | command tree, 72 commands |
@@ -132,19 +200,20 @@ Adapter coverage as shipped in `spellbookdata/spellbook.db.gz`:
 | railway | captured CLI help (5.91.2) | command tree, 334 commands |
 | supabase | captured CLI help (3.7.0) | command tree, 174 commands |
 | helm | pinned binary help (4.3.3) | root and two levels, 59 commands |
-| gcloud | reference docs snapshot (docs-2026-12-22) | root, 23 major groups, 170 pinned deep commands, 862 entries |
+| gcloud | reference docs snapshot (docs-2026-12-22) | root, 23 major groups, 177 pinned deep commands, 893 entries |
 | az | local azure-cli 2.94.1 help | top-level groups and major commands, 1,496 entries |
 | stripe | pinned binary help (1.57.0) | control and resource commands, 119 entries |
 | rclone | pinned binary help (1.76.1) | root with full global flag reference plus 55 commands |
 
-The embedded snapshot holds 11,966 entries across 19 tools (about 12.9 MB
-gzipped). Two adapters intentionally curate coverage to keep the binary small:
-aws expands operations only for the `indexedServices` list in
-`indexers/awscli/adapter.go` (every service still has a group entry carrying
-its full global option set), and gcloud pins its captured reference pages in
-`indexers/gcloud/pages.go`. The full AWS operation data is already in the
-committed fixture, so widening either list only requires a regenerated
-snapshot.
+The 19 packs hold 11,997 entries across 19 tools (about 13.8 MB gzipped in
+total). Only the bootstrap packs are embedded in the binary (git about 293 KB
+and curl about 45 KB gzipped); larger packs are installed on demand with
+`spell add`. Two adapters intentionally curate coverage: aws expands operations
+only for the `indexedServices` list in `indexers/awscli/adapter.go` (every
+service still has a group entry carrying its full global option set), and
+gcloud pins its captured reference pages in `indexers/gcloud/pages.go`. The
+full AWS operation data is already in the committed fixture, so widening either
+list only requires running `spellgen` and publishing the regenerated packs.
 
 ## Adding a tool
 
@@ -167,8 +236,8 @@ contract, entry conventions, fixture layout, and test expectations.
 | Path | Purpose |
 | --- | --- |
 | `cmd/spell` | CLI entrypoint |
-| `internal/spellbook` | schema, validation, SQLite store, embedded runtime |
-| `internal/search` | FTS5 plus rescoring search engine |
+| `internal/spellbook` | schema, validation, SQLite store, `Catalog`/`Library` over per-tool packs (`library.go`), pack install and verification (`packs.go`) |
+| `internal/search` | FTS5 plus rescoring search engine over all installed packs |
 | `internal/complete` | token-aware completion engine |
 | `internal/tui` | Bubble Tea inline ghost-text REPL |
 | `internal/agent` | grounded cast agent and provider client |
@@ -176,8 +245,13 @@ contract, entry conventions, fixture layout, and test expectations.
 | `internal/web` | embedded web app |
 | `internal/config` | provider and runtime configuration |
 | `internal/helptext` | shared help capture and sanitization helpers |
+| `internal/generate` | per-tool pack, manifest, and bootstrap builder |
 | `indexers/<tool>` | per-tool adapter, fixtures, tests |
-| `tools/spellgen` | snapshot generator and verifier |
+| `tools/spellgen` | per-tool pack generator and verifier |
+| `spellbookdata/packs` | generated gzip SQLite tool packs, one per adapter |
+| `spellbookdata/packs.json` | generated manifest of available packs and bootstrap list |
+| `spellbookdata/bootstrap` | copies of the bootstrap packs embedded in the binary |
+| `scripts/publish-packs.sh` | manually publish packs and manifest to a GitHub release |
 
 ## Engineering rules
 

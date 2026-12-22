@@ -71,8 +71,10 @@ generator.
   trimmed and free of line wrapping.
 - `Examples`: parsed examples where available. Do not invent examples that are
   not grounded in the source.
-- `Related`: optional IDs that exist in the same tool. Prefer leaving empty
-  over risking a dangling reference; the generator validates them.
+- `Related`: optional IDs that exist in the same tool. Every pack is
+  single-tool, so related IDs must stay within the same pack; the generator
+  rejects a related ID from another tool. Prefer leaving empty over risking a
+  dangling reference; the generator validates them.
 - `RiskHints`: optional deterministic hints such as `"destructive"` for
   commands whose verb deletes, removes, destroys, terminates, purges, resets,
   or drops resources. The runner uses these in addition to its own rules.
@@ -96,6 +98,27 @@ the adapter does not embed them in code.
 
 Refresh helpers must write fixtures atomically and must not depend on network
 access during `Index`. Pinned versions belong in code or `meta.json`.
+
+## Pack generation
+
+Running `go run ./tools/spellgen` indexes every registered adapter into one
+single-tool pack and updates the shared outputs automatically:
+
+- `spellbookdata/packs/<tool>.db.gz`: the gzip SQLite pack for the adapter,
+  named by its tool ID.
+- `spellbookdata/packs.json`: the manifest listing every pack (tool, name,
+  version, entries, file, size, sha256, logical digest, bootstrap flag), the
+  schema and generator versions, and the bootstrap tool list.
+- `spellbookdata/bootstrap/<tool>.db.gz`: a copy of each bootstrap pack
+  (default git and curl) that the binary embeds; override with `-bootstrap`.
+  New adapters are not embedded unless added to the bootstrap list.
+
+Do not edit these generated files by hand. Use `-only` or `-skip` while
+developing a subset; sibling packs in the manifest are preserved. Run
+`go run ./tools/spellgen -check` before handing work back: it verifies the
+manifest digest, pack SHA-256, that each pack opens with the current schema
+version and contains exactly its advertised tool, and that bootstrap copies
+match their packs.
 
 ## Tests
 
