@@ -69,7 +69,8 @@ Flags are parsed anywhere on the line:
 1. The goal is matched against the spellbook with the deterministic search
    engine (no LLM).
 2. Up to 20 retrieved entries are serialized as grounded context. The model
-   may only choose tools, commands, and flags that appear there.
+   may only choose tools, commands, and flags that appear there; global flags
+   are listed on service entries and inherited by completion.
 3. Every proposed argv is validated against the spellbook: the tool must
    resolve by name or alias, the command path must exist, every flag must be
    declared for that command, and the entry must be among the retrieved set.
@@ -116,25 +117,34 @@ Adapter coverage as shipped in `spellbookdata/spellbook.db.gz`:
 
 | Tool | Source | Scope |
 | --- | --- | --- |
-| git | local `git help -a` + per-command `-h` | porcelain and common plumbing |
-| aws | botocore service models | all services and operations |
-| cloudflare | local CLI help tree | top-level and nested commands |
-| render | local CLI help tree | full command tree |
-| gh | local CLI help tree | full command tree |
-| docker | local CLI help tree (compose, buildx included) | full command tree |
-| kubectl | local CLI help tree | full command tree |
-| curl | `curl --help all` | all flags |
-| terraform | pinned binary help | commands and state/workspace subcommands |
-| vercel | captured CLI help | full command tree |
-| netlify | captured CLI help | full command tree |
-| flyctl | pinned binary help | command tree |
-| railway | captured CLI help | full command tree |
-| supabase | captured CLI help | full command tree |
-| helm | pinned binary help | command tree |
-| gcloud | reference docs snapshot | major command families |
-| az | local venv CLI help | top-level groups and major commands |
-| stripe | pinned binary help | resource and control commands |
-| rclone | pinned binary help | commands plus global flags |
+| git | local `git help -a` + per-command `-h` | root plus 164 porcelain and common plumbing commands |
+| aws | botocore 1.44.18 service models | all 455 service groups; operations expanded for 55 commonly used services |
+| cloudflare | local CLI help tree (1.0.0-rc.7) | 800 commands across top-level and nested paths |
+| render | local CLI help tree (2.44.0) | full command tree, 137 commands |
+| gh | local CLI help tree (2.106.0) | full command tree, 244 commands |
+| docker | local CLI help tree (29.10.2) | full tree including compose and buildx, 508 commands |
+| kubectl | local CLI help tree (v1.36.1) | full command tree, 109 commands |
+| curl | `curl --help all` (8.23.0) | root command with all 273 flags |
+| terraform | pinned binary help (1.17.3) | commands plus state and workspace subcommands, single-dash flags |
+| vercel | captured CLI help (69.7.0) | full command tree, 741 commands |
+| netlify | captured CLI help (27.33.0) | command tree, 72 commands |
+| flyctl | pinned binary help (0.5.39) | command tree, 289 commands |
+| railway | captured CLI help (5.91.2) | command tree, 334 commands |
+| supabase | captured CLI help (3.7.0) | command tree, 174 commands |
+| helm | pinned binary help (4.3.3) | root and two levels, 59 commands |
+| gcloud | reference docs snapshot (docs-2026-12-22) | root, 23 major groups, 170 pinned deep commands, 862 entries |
+| az | local azure-cli 2.94.1 help | top-level groups and major commands, 1,496 entries |
+| stripe | pinned binary help (1.57.0) | control and resource commands, 119 entries |
+| rclone | pinned binary help (1.76.1) | root with full global flag reference plus 55 commands |
+
+The embedded snapshot holds 11,966 entries across 19 tools (about 12.9 MB
+gzipped). Two adapters intentionally curate coverage to keep the binary small:
+aws expands operations only for the `indexedServices` list in
+`indexers/awscli/adapter.go` (every service still has a group entry carrying
+its full global option set), and gcloud pins its captured reference pages in
+`indexers/gcloud/pages.go`. The full AWS operation data is already in the
+committed fixture, so widening either list only requires a regenerated
+snapshot.
 
 ## Adding a tool
 
