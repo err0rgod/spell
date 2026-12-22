@@ -3,8 +3,10 @@ package complete_test
 import (
 	"context"
 	"testing"
+	"unicode/utf8"
 
 	"spell/internal/complete"
+	"spell/internal/spellbook"
 	"spell/internal/testbook"
 )
 
@@ -170,5 +172,113 @@ func TestCursorAtWhitespace(t *testing.T) {
 	s = suggest(t, eng, "git", 3)
 	if find(s, "git") == nil {
 		t.Fatalf("expected exact tool suggestion for git, got %+v", s)
+	}
+}
+
+// countingCatalog wraps a Catalog and counts Tools calls so tests can verify
+// that empty tool lists are cached.
+type countingCatalog struct {
+	spellbook.Catalog
+	toolsCalls int
+	entriesFor map[string]int
+}
+
+func (c *countingCatalog) Tools(ctx context.Context) ([]spellbook.ToolInfo, error) {
+	c.toolsCalls++
+	return nil, nil
+}
+
+func (c *countingCatalog) CompletionEntries(ctx context.Context, toolID string) ([]spellbook.Entry, error) {
+	if c.entriesFor == nil {
+		c.entriesFor = make(map[string]int)
+	}
+	c.entriesFor[toolID]++
+	return c.Catalog.CompletionEntries(ctx, toolID)
+}
+
+func TestEmptyToolListIsCached(t *testing.T) {
+	cat := &countingCatalog{Catalog: testbook.BuildStore(t)}
+	eng := complete.New(cat)
+	for i := 0; i < 3; i++ {
+		if s := suggest(t, eng, "git", 3); len(s) != 0 {
+			t.Fatalf("expected no tool suggestions for empty catalog, got %+v", s)
+		}
+	}
+	if cat.toolsCalls != 1 {
+		t.Fatalf("empty tool list was not cached: Tools called %d times", cat.toolsCalls)
+	}
+}
+
+// unicodeCatalog returns a tool whose name and subcommands contain non-ASCII
+// letters that change UTF-8 byte length under case folding.
+type unicodeCatalog struct {
+	spellbook.Catalog
+	tools   []spellbook.ToolInfo
+	entries []spellbook.Entry
+}
+
+func (c *unicodeCatalog) Tools(ctx context.Context) ([]spellbook.ToolInfo, error) {
+	return c.tools, nil
+}
+
+func (c *unicodeCatalog) Tool(ctx context.Context, idOrAlias string) (*spellbook.ToolInfo, error) {
+	for i := range c.tools {
+		if c.tools[i].ID == idOrAlias || c.tools[i].Name == idOrAlias {
+			return &c.tools[i], nil
+		}
+	}
+	return nil, spellbook.ErrNotFound
+}
+
+func (c *unicodeCatalog) CompletionEntries(ctx context.Context, toolID string) ([]spellbook.Entry, error) {
+	return c.entries, nil
+}
+
+func TestUnicodeSuffixIsSafe(t *testing.T) {
+	// U+0130 (Latin capital I with dot above) lowercases to two runes, "i"
+	// plus a combining dot, so its lowercase form is longer in bytes than the
+	// original. U+00C4 (A with diaeresis) lowercases to a single rune of the
+	// same byte length. Both must produce a suffix that never splits a rune.
+	cat := &unicodeCatalog{
+		tools: []spellbook.ToolInfo{
+			{ID: "İstanbul", Name: "İstanbul", Summary: "City CLI"},
+			{ID: "Ärger", Name: "Ärger", Summary: "Trouble CLI"},
+		},
+		entries: []spellbook.Entry{
+			{ID: "İstanbul:Über", Tool: "İstanbul", Path: []string{"Über"}, Summary: "Run Über"},
+		},
+	}
+	eng := complete.New(cat)
+
+	s := suggest(t, eng, "İs", len("İs"))
+	got := find(s, "İstanbul")
+	if got == nil {
+		t.Fatalf("expected İstanbul suggestion, got %+v", s)
+	}
+	if got.Append != "tanbul" {
+		t.Fatalf("unexpected suffix for İstanbul: %q", got.Append)
+	}
+	if !utf8.ValidString(got.Append) {
+		t.Fatalf("suffix for İstanbul is not valid UTF-8: %q", got.Append)
+	}
+
+	// The prefix matches case-insensitively; the suffix is the remainder of
+	// the original text after the matched bytes.
+	s = suggest(t, eng, "ä", len("ä"))
+	got = find(s, "Ärger")
+	if got == nil {
+		t.Fatalf("expected Ärger suggestion, got %+v", s)
+	}
+	if got.Append != "rger" {
+		t.Fatalf("unexpected suffix for Ärger: %q", got.Append)
+	}
+
+	s = suggest(t, eng, "Ärger ü", len("Ärger ü"))
+	cmd := find(s, "Über")
+	if cmd == nil {
+		t.Fatalf("expected Über subcommand, got %+v", s)
+	}
+	if cmd.Append != "ber" || !utf8.ValidString(cmd.Append) {
+		t.Fatalf("unexpected suffix for Über: %q", cmd.Append)
 	}
 }

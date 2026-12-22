@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"spell/internal/spellbook"
 )
@@ -49,9 +50,10 @@ type Suggestion struct {
 type Engine struct {
 	store spellbook.Catalog
 
-	mu      sync.Mutex
-	tools   []spellbook.ToolInfo
-	entries map[string][]spellbook.Entry
+	mu          sync.Mutex
+	tools       []spellbook.ToolInfo
+	toolsLoaded bool
+	entries     map[string][]spellbook.Entry
 }
 
 // New creates a completion engine backed by store.
@@ -120,31 +122,54 @@ func scanTokens(line string) []token {
 	return tokens
 }
 
+// loadTools returns the cached tool list, loading it on first use. Empty
+// results are cached too. The catalog query runs outside the lock so
+// concurrent front ends are not serialized behind a slow store.
 func (e *Engine) loadTools(ctx context.Context) ([]spellbook.ToolInfo, error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.tools != nil {
-		return e.tools, nil
+	if e.toolsLoaded {
+		tools := e.tools
+		e.mu.Unlock()
+		return tools, nil
 	}
+	e.mu.Unlock()
 	tools, err := e.store.Tools(ctx)
 	if err != nil {
 		return nil, err
 	}
-	e.tools = tools
+	e.mu.Lock()
+	if !e.toolsLoaded {
+		e.tools = tools
+		e.toolsLoaded = true
+	}
+	tools = e.tools
+	e.mu.Unlock()
 	return tools, nil
 }
 
+// loadEntries returns the cached completion entries for toolID, loading them
+// on first use. Empty results are cached too and queries run outside the lock.
 func (e *Engine) loadEntries(ctx context.Context, toolID string) ([]spellbook.Entry, error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if entries, ok := e.entries[toolID]; ok {
+		e.mu.Unlock()
 		return entries, nil
 	}
+	e.mu.Unlock()
 	entries, err := e.store.CompletionEntries(ctx, toolID)
 	if err != nil {
 		return nil, err
 	}
-	e.entries[toolID] = entries
+	e.mu.Lock()
+	if e.entries == nil {
+		e.entries = make(map[string][]spellbook.Entry)
+	}
+	if existing, ok := e.entries[toolID]; ok {
+		entries = existing
+	} else {
+		e.entries[toolID] = entries
+	}
+	e.mu.Unlock()
 	return entries, nil
 }
 
@@ -250,7 +275,7 @@ func (e *Engine) suggestTools(ctx context.Context, prefix string, cur token) ([]
 		}
 		if strings.HasPrefix(strings.ToLower(name), lp) {
 			out = append(out, Suggestion{
-				Text: name, Append: name[len(prefix):], Display: name, Description: t.Summary,
+				Text: name, Append: foldedSuffix(name, prefix), Display: name, Description: t.Summary,
 				Kind: KindTool, ReplaceStart: cur.start, ReplaceEnd: cur.end,
 			})
 		}
@@ -267,7 +292,7 @@ func (e *Engine) suggestTools(ctx context.Context, prefix string, cur token) ([]
 			}
 			desc += "(alias for " + name + ")"
 			out = append(out, Suggestion{
-				Text: alias, Append: alias[len(prefix):], Display: alias + " (" + name + ")", Description: desc,
+				Text: alias, Append: foldedSuffix(alias, prefix), Display: alias + " (" + name + ")", Description: desc,
 				Kind: KindTool, ReplaceStart: cur.start, ReplaceEnd: cur.end,
 			})
 		}
@@ -329,7 +354,7 @@ func childCommands(entries []spellbook.Entry, tool *spellbook.ToolInfo, curPath 
 		if !ok || depth < existing.depth {
 			best[next] = child{
 				suggestion: Suggestion{
-					Text: next, Append: next[len(prefix):], Display: display, Description: e.Summary,
+					Text: next, Append: foldedSuffix(next, prefix), Display: display, Description: e.Summary,
 					Kind: KindCommand, EntryID: e.ID, ReplaceStart: cur.start, ReplaceEnd: cur.end,
 				},
 				depth: depth,
@@ -413,7 +438,7 @@ func flagSuggestions(entries []spellbook.Entry, tool *spellbook.ToolInfo, curPat
 				desc += "(global)"
 			}
 			longOut = append(longOut, Suggestion{
-				Text: long, Append: long[len(prefix):], Display: flagDisplay(f, true), Description: desc,
+				Text: long, Append: foldedSuffix(long, prefix), Display: flagDisplay(f, true), Description: desc,
 				Kind: KindFlag, EntryID: spellbook.NewID(tool.ID, curPath...), ReplaceStart: cur.start, ReplaceEnd: cur.end,
 			})
 		}
@@ -421,7 +446,7 @@ func flagSuggestions(entries []spellbook.Entry, tool *spellbook.ToolInfo, curPat
 			short := "-" + f.Short
 			if strings.HasPrefix(strings.ToLower(short), lp) {
 				shortOut = append(shortOut, Suggestion{
-					Text: short, Append: short[len(prefix):], Display: short + ", " + long, Description: f.Description,
+					Text: short, Append: foldedSuffix(short, prefix), Display: short + ", " + long, Description: f.Description,
 					Kind: KindFlag, EntryID: spellbook.NewID(tool.ID, curPath...), ReplaceStart: cur.start, ReplaceEnd: cur.end,
 				})
 			}
@@ -439,4 +464,29 @@ func capSuggestions(s []Suggestion) []Suggestion {
 		return s[:maxSuggestions]
 	}
 	return s
+}
+
+// foldedSuffix returns the remainder of text after the typed prefix when text
+// starts with prefix under case folding. It slices text only when the matched
+// prefix has the same byte length in text as in prefix, which is always true
+// for ASCII; for non-ASCII letters whose lowercase form differs in UTF-8
+// length, slicing could split a rune, so it falls back to strings.TrimPrefix
+// and finally to the full text. Care is also needed when folding changes the
+// length of an inner rune: the byte length of the folded prefix may still
+// equal len(prefix), so the returned suffix is validated and a full-text
+// fallback is used if it would start inside a rune.
+func foldedSuffix(text, prefix string) string {
+	if prefix == "" {
+		return text
+	}
+	if len(prefix) < len(text) && strings.EqualFold(text[:len(prefix)], prefix) && utf8.RuneStart(text[len(prefix)]) {
+		return text[len(prefix):]
+	}
+	if trimmed := strings.TrimPrefix(text, prefix); trimmed != text {
+		return trimmed
+	}
+	if strings.EqualFold(text, prefix) {
+		return ""
+	}
+	return text
 }

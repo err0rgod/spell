@@ -8,7 +8,7 @@ var lexiconGroups = [][]string{
 	{"undo", "revert", "reset", "amend", "restore", "rollback", "discard", "unstage"},
 	{"delete", "remove", "rm", "destroy", "terminate", "purge", "drop", "erase", "wipe", "prune", "uninstall", "teardown", "deprovision"},
 	{"deploy", "publish", "release", "ship", "rollout", "promote", "up"},
-	{"list", "ls", "show", "display", "enumerate", "describe", "get", "index"},
+	{"list", "ls", "show", "display", "enumerate", "describe", "get", "index", "ps"},
 	{"create", "new", "add", "init", "initialize", "make", "generate", "provision"},
 	{"update", "edit", "modify", "set", "change", "patch", "upgrade"},
 	{"run", "execute", "exec", "start", "invoke", "launch", "serve"},
@@ -74,7 +74,6 @@ var lexiconGroups = [][]string{
 	{"status", "summary", "overview"},
 	{"limits", "quota", "quotas"},
 	{"region", "regions", "location", "locations", "zone"},
-	{"image", "images", "snapshot", "snapshots", "backup"},
 }
 
 var (
