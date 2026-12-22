@@ -28,7 +28,7 @@ var (
 
 // Options configures an interactive session.
 type Options struct {
-	Store   *spellbook.Store
+	Store   spellbook.Catalog
 	Initial string
 }
 
@@ -45,7 +45,7 @@ func Run(ctx context.Context, opts Options) error {
 }
 
 type model struct {
-	store    *spellbook.Store
+	store    spellbook.Catalog
 	engine   *complete.Engine
 	input    string
 	cursor   int
@@ -60,7 +60,7 @@ type model struct {
 	toolName map[string]string
 }
 
-func newModel(store *spellbook.Store, initial string) *model {
+func newModel(store spellbook.Catalog, initial string) *model {
 	m := &model{
 		store:  store,
 		engine: complete.New(store),
@@ -200,7 +200,7 @@ func (m *model) lookup(line string) []string {
 		if query == "" {
 			query = fields[0]
 		}
-		eng := search.New(m.store.DB())
+		eng := search.NewFor(m.store)
 		hits, err := eng.Search(ctx, query, search.Options{Tool: tool.ID, Limit: 12})
 		if err != nil {
 			return []string{"Search error: " + err.Error()}
@@ -211,7 +211,7 @@ func (m *model) lookup(line string) []string {
 		out := []string{fmt.Sprintf("No exact command for %q. Matching commands:", line)}
 		return append(out, display.HitLines(hits, m.toolName)...)
 	}
-	eng := search.New(m.store.DB())
+	eng := search.NewFor(m.store)
 	hits, err := eng.Search(ctx, line, search.Options{Limit: 12})
 	if err != nil {
 		return []string{"Search error: " + err.Error()}

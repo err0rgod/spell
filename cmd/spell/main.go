@@ -1,6 +1,6 @@
-// Command spell is the CLI entrypoint for Spell. It wires the embedded
-// spellbook to the interactive TUI, deterministic search, the cast agent, and
-// the guarded command runner.
+// Command spell is the CLI entrypoint for Spell. It wires the installed and
+// bootstrap spellbook packs to the interactive TUI, deterministic search, the
+// cast agent, the guarded command runner, and pack management.
 package main
 
 import (
@@ -15,11 +15,6 @@ import (
 	"strings"
 	"syscall"
 
-	"spell/internal/agent"
-	"spell/internal/config"
-	"spell/internal/display"
-	"spell/internal/runner"
-	"spell/internal/search"
 	"spell/internal/spellbook"
 	"spell/internal/tui"
 	"spell/internal/web"
@@ -35,6 +30,12 @@ Usage:
   spell cast "goal" [-r]     grounded agent: propose (and optionally run)
   spell web [--addr :7777]   embedded web app
 
+Tool packs:
+  spell list                 list installed and available tools
+  spell add <tool>...        install tool packs (git and curl are built in)
+  spell remove <tool>...     remove installed tool packs
+  spell update [tool...]     refresh installed packs
+
 Flags:
   -a, --cast     alias for cast
   -r, --run      run proposed commands after display and confirmation
@@ -45,12 +46,15 @@ Flags:
   -t, --tool ID  restrict search to one tool (id, name, or alias)
   -n, --limit N  number of search results (default 10)
       --json     print search results as JSON
+      --source URL  pack source for add/update (default: GitHub release assets,
+                 override with SPELL_PACKS_URL)
   --addr ADDR    listen address for spell web (default 127.0.0.1:7777)
       --version  print version and exit
   -h, --help     print this help
 
-Cast requires an API key in TOKENHARBOR_API_KEY or SPELL_LLM_API_KEY;
-everything else works fully offline.
+Bootstrap packs (git and curl) are embedded in the binary. Run "spell add" to
+download larger tool packs on demand. Cast requires an API key in
+TOKENHARBOR_API_KEY or SPELL_LLM_API_KEY; everything else works offline.
 `
 
 // version is the CLI version string.
@@ -85,6 +89,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "spell:", ec.err)
 			os.Exit(ec.code)
 		}
+		var sc *statusCoder
+		if errors.As(err, &sc) {
+			fmt.Fprintln(os.Stderr, "spell:", sc.msg)
+			os.Exit(sc.code)
+		}
 		var ce *castDisabledError
 		if errors.As(err, &ce) {
 			fmt.Fprintln(os.Stderr, "spell:", ce.err)
@@ -105,6 +114,7 @@ type cliConfig struct {
 	limit            int
 	jsonOut          bool
 	addr             string
+	source           string
 	showVersion      bool
 	helpFlag         bool
 	helpRequested    bool
@@ -116,20 +126,21 @@ var flagArity = map[string]bool{
 	"a": true, "cast": true, "r": true, "run": true,
 	"yes": true, "allow-destructive": true,
 	"t": false, "tool": false, "n": false, "limit": false,
-	"json": true, "addr": false, "version": true,
+	"json": true, "addr": false, "source": false, "version": true,
 	"h": true, "help": true,
 }
 
 // reservedWords are spell's own subcommands; flags after them are spell flags.
 var reservedWords = map[string]bool{
 	"web": true, "cast": true, "help": true, "version": true,
+	"list": true, "add": true, "remove": true, "rm": true, "update": true,
 }
 
 // splitFlags separates spell flag tokens from positional tokens. Go's flag
 // package stops at the first positional, so Spell scans tokens itself:
 //
 //   - flags before any positional are always spell flags
-//   - after a reserved word (web, cast, help, version) spell flags continue
+//   - after a reserved word (web, cast, list, add, ...) spell flags continue
 //   - after a known tool token everything is passed through verbatim so
 //     `spell git commit --amend` reaches the tool parser
 //   - after a quoted multi-word query spell flags continue, so
@@ -202,6 +213,7 @@ func addFlagVars(fs *flag.FlagSet, cfg *cliConfig) {
 	fs.IntVar(&cfg.limit, "limit", 10, "number of search results")
 	fs.BoolVar(&cfg.jsonOut, "json", false, "print search results as JSON")
 	fs.StringVar(&cfg.addr, "addr", "127.0.0.1:7777", "listen address for spell web")
+	fs.StringVar(&cfg.source, "source", "", "pack source for add and update")
 	fs.BoolVar(&cfg.showVersion, "version", false, "print version")
 	fs.BoolVar(&cfg.helpFlag, "h", false, "print help")
 	fs.BoolVar(&cfg.helpFlag, "help", false, "print help")
@@ -228,7 +240,7 @@ func parseArgsStage(args []string, knownTools map[string]bool, strict bool) (*cl
 }
 
 // parseArgs is the tool-unaware first pass used to detect -h and --version
-// before the spellbook is opened.
+// before packs are opened.
 func parseArgs(args []string) (*cliConfig, error) {
 	return parseArgsStage(args, nil, false)
 }
@@ -254,15 +266,20 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	store, err := spellbook.OpenEmbedded(ctx)
-	if err != nil {
-		return fmt.Errorf("open spellbook: %w", err)
+	// Pack management commands do not need the catalog opened first.
+	if handled, err := maybeRunPackCommand(ctx, args); handled {
+		return err
 	}
-	defer store.Close()
 
-	// Second pass with the tool list so flags after a tool name are passed
-	// through to the tool instead of being parsed as spell flags.
-	known, err := knownToolSet(ctx, store)
+	lib, err := spellbook.OpenDefault(ctx)
+	if err != nil {
+		return fmt.Errorf("open spellbook packs: %w", err)
+	}
+	defer lib.Close()
+
+	// Second pass with the installed tool list so flags after a tool name
+	// are passed through to the tool instead of parsed as spell flags.
+	known, err := knownToolSet(ctx, lib)
 	if err != nil {
 		return fmt.Errorf("load tools: %w", err)
 	}
@@ -278,26 +295,112 @@ func run(args []string) error {
 	rest := cfg.rest
 	switch {
 	case cfg.cast:
-		return runCast(ctx, store, rest, cfg)
+		return runCast(ctx, lib, rest, cfg)
 	case len(rest) == 1 && rest[0] == "web":
-		return runWeb(ctx, store, cfg.addr)
+		return runWeb(ctx, lib, cfg.addr)
 	case len(rest) == 0:
-		return tui.Run(ctx, tui.Options{Store: store})
+		if len(lib.Stores()) == 0 {
+			return errNoTool
+		}
+		return tui.Run(ctx, tui.Options{Store: spellbook.Catalog(lib)})
 	case len(rest) == 1 && (rest[0] == "cast" || rest[0] == "help"):
 		if rest[0] == "help" {
 			fmt.Print(usageLines)
 			return nil
 		}
-		return runCast(ctx, store, nil, cfg)
+		return runCast(ctx, lib, nil, cfg)
 	default:
-		return runLookup(ctx, store, rest, cfg)
+		return runLookup(ctx, lib, rest, cfg)
 	}
 }
 
-// knownToolSet builds the set of tool names, ids, and aliases for the
-// tool-aware argument splitter.
-func knownToolSet(ctx context.Context, store *spellbook.Store) (map[string]bool, error) {
-	tools, err := store.Tools(ctx)
+// packSubcommand returns the first positional token if it names a pack
+// management subcommand.
+func packSubcommand(args []string) string {
+	for _, tok := range args {
+		if strings.HasPrefix(tok, "-") {
+			continue
+		}
+		switch tok {
+		case "list", "add", "remove", "rm", "update":
+			return tok
+		}
+		return ""
+	}
+	return ""
+}
+
+// maybeRunPackCommand handles list/add/remove/update before the catalog is
+// opened. Spell flags may appear before or after the subcommand; everything
+// else after the subcommand is a tool name.
+func maybeRunPackCommand(ctx context.Context, args []string) (bool, error) {
+	sub := packSubcommand(args)
+	if sub == "" {
+		return false, nil
+	}
+	before := []string{}
+	afterFlags := []string{}
+	rest := []string{}
+	seenSub := false
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if !seenSub {
+			if tok == sub {
+				seenSub = true
+				continue
+			}
+			if strings.HasPrefix(tok, "-") {
+				before = append(before, tok)
+				name := strings.TrimLeft(tok, "-")
+				hasEq := strings.Contains(name, "=")
+				if eq := strings.IndexByte(name, '='); eq >= 0 {
+					name = name[:eq]
+				}
+				if !hasEq {
+					if arity, ok := flagArity[name]; ok && !arity && i+1 < len(args) {
+						i++
+						before = append(before, args[i])
+					}
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(tok, "-") && tok != "-" {
+			afterFlags = append(afterFlags, tok)
+			name := strings.TrimLeft(tok, "-")
+			hasEq := strings.Contains(name, "=")
+			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				name = name[:eq]
+			}
+			if !hasEq {
+				if arity, ok := flagArity[name]; ok && !arity && i+1 < len(args) {
+					i++
+					afterFlags = append(afterFlags, args[i])
+				}
+			}
+			continue
+		}
+		rest = append(rest, tok)
+	}
+	merged, err := parseArgsStage(append(append(before, afterFlags...), "__pack__"), nil, true)
+	if err != nil {
+		return true, &exitCoder{err: err, code: 2}
+	}
+	if merged.helpRequested {
+		fmt.Print(packsUsage)
+		return true, nil
+	}
+	source := merged.source
+	if source == "" {
+		source = strings.TrimSpace(os.Getenv("SPELL_PACKS_URL"))
+	}
+	return true, runPacks(ctx, sub, rest, source, merged.jsonOut)
+}
+
+// knownToolSet builds the set of installed tool names, ids, and aliases for
+// the tool-aware argument splitter.
+func knownToolSet(ctx context.Context, lib *spellbook.Library) (map[string]bool, error) {
+	tools, err := lib.Tools(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -314,8 +417,8 @@ func knownToolSet(ctx context.Context, store *spellbook.Store) (map[string]bool,
 	return known, nil
 }
 
-func runWeb(ctx context.Context, store *spellbook.Store, addr string) error {
-	server, err := web.New(web.Options{Store: store})
+func runWeb(ctx context.Context, lib *spellbook.Library, addr string) error {
+	server, err := web.New(web.Options{Store: spellbook.Catalog(lib)})
 	if err != nil {
 		return fmt.Errorf("start web: %w", err)
 	}
@@ -326,161 +429,6 @@ func runWeb(ctx context.Context, store *spellbook.Store, addr string) error {
 	return nil
 }
 
-func runLookup(ctx context.Context, store *spellbook.Store, args []string, cfg *cliConfig) error {
-	eng := search.New(store.DB())
-	tools, err := store.Tools(ctx)
-	if err != nil {
-		return fmt.Errorf("load tools: %w", err)
-	}
-	names := display.ToolNameMap(tools)
-
-	// A leading token that resolves to a tool turns the rest into a command
-	// path lookup with a search fallback.
-	if len(args) > 1 {
-		if tool, err := store.Tool(ctx, args[0]); err == nil {
-			path := []string{}
-			for _, tok := range args[1:] {
-				if strings.HasPrefix(tok, "-") {
-					break
-				}
-				path = append(path, tok)
-			}
-			entry, err := store.EntryByPath(ctx, tool.ID, path)
-			if err == nil {
-				if cfg.jsonOut {
-					return printEntryJSON(entry)
-				}
-				printAnatomy(entry, tool)
-				return nil
-			}
-			query := strings.Join(args[1:], " ")
-			hits, err := eng.Search(ctx, query, search.Options{Tool: tool.ID, Limit: cfg.limit})
-			if err != nil {
-				return fmt.Errorf("search: %w", err)
-			}
-			return printHits(hits, names, cfg)
-		}
-	}
-	query := strings.Join(args, " ")
-	hits, err := eng.Search(ctx, query, search.Options{Tool: cfg.tool, Limit: cfg.limit})
-	if err != nil {
-		return fmt.Errorf("search: %w", err)
-	}
-	return printHits(hits, names, cfg)
-}
-
-func printAnatomy(entry *spellbook.Entry, tool *spellbook.ToolInfo) {
-	for _, line := range display.AnatomyLines(entry, tool) {
-		fmt.Println(line)
-	}
-}
-
-func printEntryJSON(entry *spellbook.Entry) error {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(entry)
-}
-
-// hitJSON is the JSON shape for search results.
-type hitJSON struct {
-	EntryID string   `json:"entry_id"`
-	Tool    string   `json:"tool"`
-	Path    []string `json:"path,omitempty"`
-	Summary string   `json:"summary"`
-	Score   float64  `json:"score"`
-}
-
-func printHitsJSON(hits []search.Hit, names map[string]string) error {
-	out := make([]hitJSON, 0, len(hits))
-	for _, h := range hits {
-		name := names[h.Tool]
-		if name == "" {
-			name = h.Tool
-		}
-		out = append(out, hitJSON{EntryID: h.EntryID, Tool: name, Path: h.Path, Summary: h.Summary, Score: h.Score})
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
-}
-
-func printHits(hits []search.Hit, names map[string]string, cfg *cliConfig) error {
-	if cfg.jsonOut {
-		return printHitsJSON(hits, names)
-	}
-	if len(hits) == 0 {
-		fmt.Println("No matching commands.")
-		return nil
-	}
-	for i, h := range hits {
-		name := names[h.Tool]
-		if name == "" {
-			name = h.Tool
-		}
-		cmd := name
-		if len(h.Path) > 0 {
-			cmd += " " + strings.Join(h.Path, " ")
-		}
-		fmt.Printf("%2d. %-24s %s\n", i+1, cmd, h.Summary)
-	}
-	return nil
-}
-
-func runCast(ctx context.Context, store *spellbook.Store, goalParts []string, cfg *cliConfig) error {
-	goal := strings.TrimSpace(strings.Join(goalParts, " "))
-	if goal == "" {
-		return &exitCoder{err: errors.New(`cast requires a goal, for example spell cast "undo last commit"`), code: 2}
-	}
-	provider, configPath, err := config.Load()
-	if err != nil {
-		return err
-	}
-	if err := provider.Validate(configPath); err != nil {
-		return &castDisabledError{err: err}
-	}
-	ag := agent.New(store, agent.NewClient(provider))
-	result, err := ag.Propose(ctx, goal)
-	if err != nil {
-		return fmt.Errorf("cast: %w", err)
-	}
-	if result.Note != "" && len(result.Proposals) == 0 {
-		fmt.Println(result.Note)
-		return nil
-	}
-
-	fmt.Printf("Goal: %s\n\n", result.Goal)
-	for i, p := range result.Proposals {
-		fmt.Printf("[%d/%d] $ %s\n", i+1, len(result.Proposals), runner.FormatArgv(p.Argv))
-		for _, line := range strings.Split(p.Explanation, "\n") {
-			fmt.Printf("      %s\n", line)
-		}
-		if p.Destructive {
-			fmt.Println("      warning: destructive command")
-		}
-		fmt.Printf("      source: %s\n", p.EntryID)
-	}
-	fmt.Printf("\nRetrieved %d spellbook entries; every command above is validated against them.\n", result.Retrieved)
-	if !cfg.run {
-		return nil
-	}
-	if hasPlaceholder(result) {
-		return &exitCoder{err: errors.New("commands contain <placeholders>; fill in real values before running"), code: 2}
-	}
-	cmds := agent.ToRunnerCommands(result.Proposals)
-	r := runner.New(runner.Options{Yes: cfg.yes, AllowDestructive: cfg.allowDestructive})
-	if err := r.Run(ctx, cmds); err != nil {
-		return fmt.Errorf("run: %w", err)
-	}
-	return nil
-}
-
-// hasPlaceholder reports whether any proposed command still contains an
-// unfilled angle-bracket placeholder.
-func hasPlaceholder(result agent.Result) bool {
-	for _, p := range result.Proposals {
-		if agent.HasPlaceholder(p.Argv) {
-			return true
-		}
-	}
-	return false
-}
+// printHitJSONForTests keeps the JSON encoding helper referenced when tests
+// build the package without the CLI paths.
+var _ = json.NewEncoder

@@ -1,0 +1,202 @@
+{
+  "schema_version": 1,
+  "generator_version": "1.0.0",
+  "bootstrap": [
+    "git",
+    "curl"
+  ],
+  "packs": [
+    {
+      "tool": "awscli",
+      "name": "aws",
+      "version": "1.44.18",
+      "entries": 5756,
+      "file": "awscli.db.gz",
+      "size": 7385472,
+      "sha256": "9f8dc0f466b6c65449bc9fe36732945fe957ac6a3823a9a2d899e008c79706d6",
+      "digest": "0f8297fe7784a9585774c705f09fe7a8d1df86f93c9203bf8d56c2c319916d9a"
+    },
+    {
+      "tool": "az",
+      "name": "az",
+      "version": "2.94.1",
+      "entries": 1496,
+      "file": "az.db.gz",
+      "size": 700201,
+      "sha256": "0640aac8dc7e953f3412c41b5284bdaee521be0adbb65febf7ccdb3685b5eda0",
+      "digest": "9f6be5e5bebe978d55dd09b28396a35396971e0c9433a7067931e84f6570506d"
+    },
+    {
+      "tool": "cloudflare",
+      "name": "cloudflare",
+      "version": "1.0.0-rc.7",
+      "entries": 800,
+      "file": "cloudflare.db.gz",
+      "size": 702164,
+      "sha256": "f4cb591830719149ce930d55ddcf83e8c5a0b4f913bd924a53cad6777a2c467c",
+      "digest": "1bcf1082d4430df1c457fdbd31e6d1923dd00dcd0c7c07b1ad150c6dbd3727a0"
+    },
+    {
+      "tool": "curl",
+      "name": "curl",
+      "version": "8.23.0",
+      "entries": 1,
+      "file": "curl.db.gz",
+      "size": 44905,
+      "sha256": "11bd31b1be64611ae8d39c03654ae051b9ead9d7bd3184cc69c1f8cb2b416b84",
+      "digest": "5558825773b4d2bc88414758b9aa0d4e2537eff8ae567d77a9d896a1b0074db1",
+      "bootstrap": true
+    },
+    {
+      "tool": "docker",
+      "name": "docker",
+      "version": "29.10.2",
+      "entries": 508,
+      "file": "docker.db.gz",
+      "size": 386636,
+      "sha256": "419aaae6732923366a329a07124a5fadb6b60743638f267bf166dad88ed379a5",
+      "digest": "e9ebc867a5fa9d078837c631bd2505268accd18388d632a151b0b1179676625a"
+    },
+    {
+      "tool": "flyctl",
+      "name": "flyctl",
+      "version": "0.5.39",
+      "entries": 289,
+      "file": "flyctl.db.gz",
+      "size": 394052,
+      "sha256": "66b3d49c1ef255006dafbcd098c4867ee9914db164c3cae9cfd5076411320739",
+      "digest": "2c955bd08a88c81e420928cd874a147576b8e148e3c2651831d01981403f960c"
+    },
+    {
+      "tool": "gcloud",
+      "name": "gcloud",
+      "version": "docs-2026-12-22",
+      "entries": 893,
+      "file": "gcloud.db.gz",
+      "size": 927067,
+      "sha256": "801598844a2e64ccce71f39074562955cdd7e83218a8da0f9f02ebd462cbcf8f",
+      "digest": "a0b944dc564a85b67ba7295a03227ebf831a7ee8ca72d22bcff12ed72efd43f3"
+    },
+    {
+      "tool": "gh",
+      "name": "gh",
+      "version": "2.106.0",
+      "entries": 244,
+      "file": "gh.db.gz",
+      "size": 339164,
+      "sha256": "3b18e3989eb35762e50c2b07a7bf4ad2b9d2444380f364e2f0f34715608b57a8",
+      "digest": "5c0c7e5470f2b1cf4105bf6cc92777c31ce9adcca2f39bb6a1aaac3b8d3ce136"
+    },
+    {
+      "tool": "git",
+      "name": "git",
+      "version": "2.56.1.windows.2",
+      "entries": 165,
+      "file": "git.db.gz",
+      "size": 293465,
+      "sha256": "3ace824bdc1773e6ee003deeeab7cd141e9d1f496b6284ab48e4e8c27a495251",
+      "digest": "5ca921449023b971a6ce416fbb55986cedd7efad884a70b70c4a1d8e3f8c3c56",
+      "bootstrap": true
+    },
+    {
+      "tool": "helm",
+      "name": "helm",
+      "version": "4.3.3",
+      "entries": 59,
+      "file": "helm.db.gz",
+      "size": 153766,
+      "sha256": "3bcae53c98c7ce8beec00e2c33c8115bfee4aa96a8feb84967d1080b4c4e06f4",
+      "digest": "dba32ec7f3042f1f0029ec96d3f3124499e9687933d76cd284c028b43f272f56"
+    },
+    {
+      "tool": "kubectl",
+      "name": "kubectl",
+      "version": "1.36.1",
+      "entries": 109,
+      "file": "kubectl.db.gz",
+      "size": 251567,
+      "sha256": "f2212262a9e6fc609398538d1beaa5da391c4c2330e0028862411e7aa93959b2",
+      "digest": "2b0ea4df67d09f6bd8d3e0384bbd04e0276a72c7d7ba7e5f1d1735d3952bbf31"
+    },
+    {
+      "tool": "netlify",
+      "name": "netlify",
+      "version": "27.33.0",
+      "entries": 72,
+      "file": "netlify.db.gz",
+      "size": 95787,
+      "sha256": "a5fcbbc19cb94922d51462b75ad64a88eb2d66acaf6a4077f167ef22f0dbed7c",
+      "digest": "fbaf20a53f2bdb439fdcf74659348ea074eb1feab6c90df1263f5c513db85c2e"
+    },
+    {
+      "tool": "railway",
+      "name": "railway",
+      "version": "5.91.2",
+      "entries": 334,
+      "file": "railway.db.gz",
+      "size": 263743,
+      "sha256": "85617f4a90441b582386d81acf4c370f0365fd1933cbc8d87f2ade3886f6db32",
+      "digest": "428e5ee1b010d8a2a461d81f977fd7a83aa986f377f5a9810a31f2c53d2132ed"
+    },
+    {
+      "tool": "rclone",
+      "name": "rclone",
+      "version": "1.76.1",
+      "entries": 56,
+      "file": "rclone.db.gz",
+      "size": 330112,
+      "sha256": "a0b7bbc396a25bd397e1821fb2f3584d560b3089becc4b3ea5f28a3d11752cae",
+      "digest": "5ecff74edc200bef8fd53035e81d8a0ef06c049ea01ecde2f8404764b0df47d5"
+    },
+    {
+      "tool": "render",
+      "name": "render",
+      "version": "2.44.0",
+      "entries": 137,
+      "file": "render.db.gz",
+      "size": 171183,
+      "sha256": "eec0070190d08e36338eeea56e7900c2f666250d9f6c9cdf9d70d87f269eabec",
+      "digest": "79ba4abedff86403c357710e5c91e2fe210f769c5a731a3c3f39b6a0a8aeba5d"
+    },
+    {
+      "tool": "stripe",
+      "name": "stripe",
+      "version": "1.57.0",
+      "entries": 119,
+      "file": "stripe.db.gz",
+      "size": 150433,
+      "sha256": "6c734a8b83c96fed777a13f0d7f286469538de1b3dd7f9c676a09d96ff95edbe",
+      "digest": "1966fd673f9161c83c341051448305ab4d9b2c674a4d91d47d840fa418f98b43"
+    },
+    {
+      "tool": "supabase",
+      "name": "supabase",
+      "version": "3.7.0",
+      "entries": 174,
+      "file": "supabase.db.gz",
+      "size": 237359,
+      "sha256": "c1222a6efc6bbfc29a96113470d7e27a2ba2b8e47fad0a51d388fe51bd1ba0e7",
+      "digest": "f2b9b4bf34e21dd7cf0c85c24185bb7db56ee3e886303ddb0f993665d51af67e"
+    },
+    {
+      "tool": "terraform",
+      "name": "terraform",
+      "version": "1.17.3",
+      "entries": 44,
+      "file": "terraform.db.gz",
+      "size": 84348,
+      "sha256": "c4d9465e269e79c012818430f537736fa84eaa658f50c3e291c702b75ba590a1",
+      "digest": "22ee0082bb11d83b9a491efee60dd4c5e58901253d48d6b968666fcbc625023b"
+    },
+    {
+      "tool": "vercel",
+      "name": "vercel",
+      "version": "69.7.0",
+      "entries": 741,
+      "file": "vercel.db.gz",
+      "size": 911936,
+      "sha256": "741e6d99865d0e0c7efc4b24c647c1912a7aea3615dacd964ff67c6a81026064",
+      "digest": "147c4465cff8d8bd40b1f2cdfc912d66808a43c8b88ecf6ee5b30b7df868fd56"
+    }
+  ]
+}

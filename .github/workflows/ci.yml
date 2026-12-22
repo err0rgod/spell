@@ -29,12 +29,16 @@ jobs:
         run: go test ./...
 
   spellgen-check:
-    name: Snapshot check
+    name: Pack verification
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Verify embedded snapshot matches fixtures
+      - name: Verify committed packs match fixtures
         run: go run ./tools/spellgen -check
+      - name: Verify embedded bootstrap size
+        run: |
+          du -sk spellbookdata/bootstrap/*.db.gz
+          test -f spellbookdata/packs.json

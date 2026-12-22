@@ -29,14 +29,14 @@ var assets embed.FS
 
 // Options configures a web Server.
 type Options struct {
-	Store *spellbook.Store
+	Store spellbook.Catalog
 	// Title is the page title brand. Defaults to "Spell".
 	Title string
 }
 
 // Server is the Spell web application handler.
 type Server struct {
-	store    *spellbook.Store
+	store    spellbook.Catalog
 	search   *search.Engine
 	complete *complete.Engine
 	mux      *http.ServeMux
@@ -111,7 +111,7 @@ func New(opts Options) (*Server, error) {
 	}
 	s := &Server{
 		store:    opts.Store,
-		search:   search.New(opts.Store.DB()),
+		search:   search.NewFor(opts.Store),
 		complete: complete.New(opts.Store),
 		mux:      http.NewServeMux(),
 		tmpl:     tmpl,

@@ -30,7 +30,7 @@ type toolCache map[string][]spellbook.Entry
 // resolveArgv validates argv against the spellbook. When allowed is non-nil,
 // the resolved entry must be present in allowed; this enforces that the model
 // only recommends commands from the retrieved context.
-func resolveArgv(ctx context.Context, store *spellbook.Store, cache toolCache, argv []string, allowed map[string]struct{}) (*Resolution, error) {
+func resolveArgv(ctx context.Context, store spellbook.Catalog, cache toolCache, argv []string, allowed map[string]struct{}) (*Resolution, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("empty command")
 	}

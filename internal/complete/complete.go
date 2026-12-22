@@ -44,10 +44,10 @@ type Suggestion struct {
 	ReplaceEnd   int
 }
 
-// Engine resolves suggestions using a spellbook store. It caches tool lists
+// Engine resolves suggestions using a spellbook catalog. It caches tool lists
 // and per-tool entries, so one Engine should be reused for a session.
 type Engine struct {
-	store *spellbook.Store
+	store spellbook.Catalog
 
 	mu      sync.Mutex
 	tools   []spellbook.ToolInfo
@@ -55,7 +55,7 @@ type Engine struct {
 }
 
 // New creates a completion engine backed by store.
-func New(store *spellbook.Store) *Engine {
+func New(store spellbook.Catalog) *Engine {
 	return &Engine{store: store, entries: make(map[string][]spellbook.Entry)}
 }
 

@@ -33,17 +33,39 @@ type Hit struct {
 	Matched []string `json:"matched,omitempty"`
 }
 
-// Engine searches a spellbook database.
+// Engine searches one or more spellbook databases. Scores are computed by
+// deterministic Go rescoring, so results from separate per-tool packs are
+// directly comparable and merge into one ranked list.
 type Engine struct {
-	db *sql.DB
+	dbs []*sql.DB
 
-	mu    sync.Mutex
-	vocab map[string]int
+	mu          sync.Mutex
+	vocab       map[string]int
+	vocabLoaded bool
 }
 
-// New creates a search engine over an open spellbook database.
-func New(db *sql.DB) *Engine {
-	return &Engine{db: db}
+// New creates a search engine over a single spellbook database.
+func New(db *sql.DB) *Engine { return NewMulti(db) }
+
+// NewFor creates a search engine over every database exposed by a Catalog
+// (a single Store or a Library of per-tool packs).
+func NewFor(c interface{ Databases() []*sql.DB }) *Engine {
+	if c == nil {
+		return NewMulti()
+	}
+	return NewMulti(c.Databases()...)
+}
+
+// NewMulti creates a search engine over several spellbook databases. BM25
+// candidates are gathered from each database and rescored together.
+func NewMulti(dbs ...*sql.DB) *Engine {
+	filtered := make([]*sql.DB, 0, len(dbs))
+	for _, db := range dbs {
+		if db != nil {
+			filtered = append(filtered, db)
+		}
+	}
+	return &Engine{dbs: filtered}
 }
 
 // term is one expanded query term.
@@ -173,33 +195,13 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 	if candidateLimit > 600 {
 		candidateLimit = 600
 	}
-	query := `SELECT c.id, c.tool_id, c.path, c.summary, c.intent,
-       commands_fts.flags, commands_fts.explanation, commands_fts.examples,
-       -bm25(commands_fts, 0.0, 5.0, 10.0, 4.0, 2.0, 1.5, 1.0, 4.0) AS score
-FROM commands_fts JOIN commands c ON c.id = commands_fts.command_id
-WHERE commands_fts MATCH ?`
-	args := []any{match}
-	if tool != "" {
-		query += ` AND c.tool_id = ?`
-		args = append(args, tool)
-	}
-	query += ` ORDER BY score DESC, c.id ASC LIMIT ?`
-	args = append(args, candidateLimit)
-	rows, err := e.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("search query: %w", err)
-	}
-	defer rows.Close()
 	var candidates []candidate
-	for rows.Next() {
-		var c candidate
-		if err := rows.Scan(&c.id, &c.tool, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples, &c.base); err != nil {
-			return nil, fmt.Errorf("scan search hit: %w", err)
+	for _, db := range e.dbs {
+		cs, err := searchCandidates(ctx, db, match, tool, candidateLimit)
+		if err != nil {
+			return nil, err
 		}
-		candidates = append(candidates, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("search query: %w", err)
+		candidates = append(candidates, cs...)
 	}
 
 	synonyms := make([]string, 0)
@@ -344,6 +346,38 @@ WHERE commands_fts MATCH ?`
 	return hits, nil
 }
 
+func searchCandidates(ctx context.Context, db *sql.DB, match, tool string, candidateLimit int) ([]candidate, error) {
+	query := `SELECT c.id, c.tool_id, c.path, c.summary, c.intent,
+       commands_fts.flags, commands_fts.explanation, commands_fts.examples,
+       -bm25(commands_fts, 0.0, 5.0, 10.0, 4.0, 2.0, 1.5, 1.0, 4.0) AS score
+FROM commands_fts JOIN commands c ON c.id = commands_fts.command_id
+WHERE commands_fts MATCH ?`
+	args := []any{match}
+	if tool != "" {
+		query += ` AND c.tool_id = ?`
+		args = append(args, tool)
+	}
+	query += ` ORDER BY score DESC, c.id ASC LIMIT ?`
+	args = append(args, candidateLimit)
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search query: %w", err)
+	}
+	defer rows.Close()
+	var candidates []candidate
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.id, &c.tool, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples, &c.base); err != nil {
+			return nil, fmt.Errorf("scan search hit: %w", err)
+		}
+		candidates = append(candidates, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("search query: %w", err)
+	}
+	return candidates, nil
+}
+
 func toSet(tokens []string) map[string]struct{} {
 	m := make(map[string]struct{}, len(tokens))
 	for _, t := range tokens {
@@ -361,31 +395,38 @@ func hasPrefixToken(set map[string]struct{}, prefix string) bool {
 	return false
 }
 
-// loadVocab lazily loads the vocabulary table for typo correction.
+// loadVocab lazily loads the vocabulary across every database for typo
+// correction. Document frequencies are summed so words used in more packs
+// win ties.
 func (e *Engine) loadVocab(ctx context.Context) (map[string]int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.vocab != nil {
+	if e.vocabLoaded {
 		return e.vocab, nil
 	}
-	rows, err := e.db.QueryContext(ctx, `SELECT term, df FROM vocab`)
-	if err != nil {
-		return nil, fmt.Errorf("load vocabulary: %w", err)
-	}
-	defer rows.Close()
 	vocab := make(map[string]int)
-	for rows.Next() {
-		var term string
-		var df int
-		if err := rows.Scan(&term, &df); err != nil {
-			return nil, fmt.Errorf("scan vocabulary: %w", err)
+	for _, db := range e.dbs {
+		rows, err := db.QueryContext(ctx, `SELECT term, df FROM vocab`)
+		if err != nil {
+			return nil, fmt.Errorf("load vocabulary: %w", err)
 		}
-		vocab[term] = df
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("load vocabulary: %w", err)
+		for rows.Next() {
+			var term string
+			var df int
+			if err := rows.Scan(&term, &df); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan vocabulary: %w", err)
+			}
+			vocab[term] += df
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("load vocabulary: %w", err)
+		}
+		rows.Close()
 	}
 	e.vocab = vocab
+	e.vocabLoaded = true
 	return vocab, nil
 }
 

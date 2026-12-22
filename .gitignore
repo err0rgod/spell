@@ -10,5 +10,5 @@ coverage.*
 /.toolbin/
 /tmp/
 
-# Uncompressed intermediate database built during snapshot generation
+# Uncompressed intermediate database built during pack generation
 /spellbookdata/spellbook.db

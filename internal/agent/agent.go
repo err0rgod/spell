@@ -40,7 +40,7 @@ type Result struct {
 
 // Agent proposes grounded commands for a goal.
 type Agent struct {
-	Store  *spellbook.Store
+	Store  spellbook.Catalog
 	Search *search.Engine
 	Client *Client
 
@@ -56,10 +56,10 @@ type Agent struct {
 }
 
 // New creates an agent backed by store and client.
-func New(store *spellbook.Store, client *Client) *Agent {
+func New(store spellbook.Catalog, client *Client) *Agent {
 	return &Agent{
 		Store:         store,
-		Search:        search.New(store.DB()),
+		Search:        search.NewFor(store),
 		Client:        client,
 		MaxEntries:    20,
 		ContextBudget: 16000,
@@ -89,7 +89,7 @@ func (a *Agent) Propose(ctx context.Context, goal string) (Result, error) {
 		return res, errors.New("cast: agent is not configured")
 	}
 	if a.Search == nil {
-		a.Search = search.New(a.Store.DB())
+		a.Search = search.NewFor(a.Store)
 	}
 	maxEntries := a.MaxEntries
 	if maxEntries <= 0 {
