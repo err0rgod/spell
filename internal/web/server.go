@@ -36,22 +36,22 @@ type Options struct {
 
 // Server is the Spell web application handler.
 type Server struct {
-	store   *spellbook.Store
-	search  *search.Engine
+	store    *spellbook.Store
+	search   *search.Engine
 	complete *complete.Engine
-	mux     *http.ServeMux
-	tmpl    *template.Template
-	title   string
+	mux      *http.ServeMux
+	tmpl     *template.Template
+	title    string
 }
 
 type pageData struct {
-	Title     string
-	Query     string
-	Tool      string
-	Tools     []spellbook.ToolInfo
-	Active    string
-	Error     string
-	Data      any
+	Title  string
+	Query  string
+	Tool   string
+	Tools  []spellbook.ToolInfo
+	Active string
+	Error  string
+	Data   any
 }
 
 // New creates a web server over store.
@@ -71,14 +71,14 @@ func New(opts Options) (*Server, error) {
 			}
 			return *s
 		},
-		"add": func(a, b int) int { return a + b },
-		"sub": func(a, b int) int { return a - b },
-		"inc": func(a int) int { return a + 1 },
-		"dec": func(a int) int { return a - 1 },
-		"pathq": func(p []string) string { return url.QueryEscape(strings.Join(p, " ")) },
-		"flagToken": func(f spellbook.Flag) string { return display.FlagToken(f) },
+		"add":         func(a, b int) int { return a + b },
+		"sub":         func(a, b int) int { return a - b },
+		"inc":         func(a int) int { return a + 1 },
+		"dec":         func(a int) int { return a - 1 },
+		"pathq":       func(p []string) string { return url.QueryEscape(strings.Join(p, " ")) },
+		"flagToken":   func(f spellbook.Flag) string { return display.FlagToken(f) },
 		"flagDisplay": func(f spellbook.Flag) string { return display.FlagDisplay(f) },
-		"cmdline": func(e spellbook.Entry, name string) string { return display.CommandLine(&e, name) },
+		"cmdline":     func(e spellbook.Entry, name string) string { return display.CommandLine(&e, name) },
 		"risk": func(hints []string) bool {
 			for _, h := range hints {
 				if strings.EqualFold(h, "destructive") {
@@ -124,6 +124,32 @@ func New(opts Options) (*Server, error) {
 // Handler returns the root HTTP handler.
 func (s *Server) Handler() http.Handler {
 	return s.mux
+}
+
+// ListenAndServe starts the HTTP server and blocks until ctx is cancelled or
+// the server fails. Context cancellation triggers a graceful shutdown.
+func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           s.mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+			return
+		}
+		errCh <- nil
+	}()
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return srv.Shutdown(shutdownCtx)
+	case err := <-errCh:
+		return err
+	}
 }
 
 func (s *Server) routes() {
@@ -188,17 +214,17 @@ func (s *Server) renderError(w http.ResponseWriter, r *http.Request, status int,
 }
 
 type homeData struct {
-	ToolCount int
-	CommandCount int
-	FlagCount int
+	ToolCount      int
+	CommandCount   int
+	FlagCount      int
 	ExampleQueries []string
-	ToolCards []toolCard
+	ToolCards      []toolCard
 }
 
 type toolCard struct {
-	Tool    spellbook.ToolInfo
-	Groups  int
-	Sample  []spellbook.Entry
+	Tool   spellbook.ToolInfo
+	Groups int
+	Sample []spellbook.Entry
 }
 
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
@@ -356,7 +382,7 @@ func entryMatches(e *spellbook.Entry, needle string) bool {
 }
 
 type relatedView struct {
-	Entry spellbook.Entry
+	Entry    spellbook.Entry
 	ToolName string
 }
 
@@ -415,14 +441,14 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 }
 
 type apiHit struct {
-	EntryID string   `json:"entry_id"`
-	Tool    string   `json:"tool"`
-	ToolName string  `json:"tool_name"`
-	Path    []string `json:"path,omitempty"`
-	Command string   `json:"command"`
-	Summary string   `json:"summary"`
-	Score   float64  `json:"score"`
-	URL     string   `json:"url"`
+	EntryID  string   `json:"entry_id"`
+	Tool     string   `json:"tool"`
+	ToolName string   `json:"tool_name"`
+	Path     []string `json:"path,omitempty"`
+	Command  string   `json:"command"`
+	Summary  string   `json:"summary"`
+	Score    float64  `json:"score"`
+	URL      string   `json:"url"`
 }
 
 func (s *Server) handleAPISearch(w http.ResponseWriter, r *http.Request) {

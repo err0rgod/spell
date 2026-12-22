@@ -154,4 +154,3 @@ func TestHasPlaceholder(t *testing.T) {
 		}
 	}
 }
-

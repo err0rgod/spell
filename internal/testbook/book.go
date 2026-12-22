@@ -21,8 +21,8 @@ func Results() []spellbook.Result {
 		Entries: []spellbook.Entry{
 			{
 				ID: "git:commit", Tool: "git", Path: []string{"commit"},
-				Summary: "Record changes to the repository",
-				Intent:  "commit save changes message amend",
+				Summary:  "Record changes to the repository",
+				Intent:   "commit save changes message amend",
 				Synopsis: "git commit [<options>] [--] <pathspec>...",
 				Args:     []spellbook.Arg{{Name: "pathspec", Variadic: true, Description: "Files to commit"}},
 				Flags: []spellbook.Flag{
@@ -36,8 +36,8 @@ func Results() []spellbook.Result {
 			},
 			{
 				ID: "git:reset", Tool: "git", Path: []string{"reset"},
-				Summary: "Reset current HEAD to the specified state",
-				Intent:  "undo unstage reset revert discard",
+				Summary:  "Reset current HEAD to the specified state",
+				Intent:   "undo unstage reset revert discard",
 				Synopsis: "git reset [--soft | --mixed | --hard] [<commit>]",
 				Flags: []spellbook.Flag{
 					{Name: "soft", Type: "bool", Description: "Do not touch the index file or the working tree"},
@@ -78,9 +78,9 @@ func Results() []spellbook.Result {
 			},
 			{
 				ID: "git:clean", Tool: "git", Path: []string{"clean"},
-				Summary: "Remove untracked files from the working tree",
-				Intent:  "delete remove clean untracked",
-				Flags:   []spellbook.Flag{{Name: "force", Short: "f", Type: "bool", Description: "Force deletion"}, {Name: "dry-run", Short: "n", Type: "bool", Description: "Show what would be done"}},
+				Summary:   "Remove untracked files from the working tree",
+				Intent:    "delete remove clean untracked",
+				Flags:     []spellbook.Flag{{Name: "force", Short: "f", Type: "bool", Description: "Force deletion"}, {Name: "dry-run", Short: "n", Type: "bool", Description: "Show what would be done"}},
 				RiskHints: []string{"destructive"},
 			},
 		},
