@@ -59,8 +59,9 @@ func Sanitize(s string) string {
 		if r >= 0x202A && r <= 0x202E {
 			return ' '
 		}
-		// Emoji and pictographs.
-		if unicode.IsSymbol(r) {
+		// Emoji and pictographs. Only strip symbol characters outside ASCII
+		// so math symbols such as "=", "<", "+", and "$" in help text survive.
+		if r >= 0x2000 && unicode.IsSymbol(r) {
 			return ' '
 		}
 		if r >= 0x1F000 && r <= 0x1FAFF {

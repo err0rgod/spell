@@ -18,6 +18,16 @@ func TestSanitizeStripsEscapesAndPunctuation(t *testing.T) {
 	}
 }
 
+func TestSanitizeKeepsASCIISymbols(t *testing.T) {
+	in := `--flag=<value> a=b+c|$d~e^f` + "`g`"
+	if out := Sanitize(in); out != in {
+		t.Fatalf("ASCII symbols must survive sanitize: %q -> %q", in, out)
+	}
+	if out := Sanitize("=== END AGENT COMMAND DISCOVERY ==="); !strings.HasPrefix(out, "=== END") {
+		t.Fatalf("banner markers must survive: %q", out)
+	}
+}
+
 func TestSanitizeCollapsesBlankLines(t *testing.T) {
 	in := "a\n\n\n\n\nb\n"
 	if out := Sanitize(in); out != "a\n\nb" {
