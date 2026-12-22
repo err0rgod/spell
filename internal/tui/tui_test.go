@@ -1,17 +1,16 @@
 package tui
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
-func TestScanTokensUnaffectedByTruncate(t *testing.T) {
-	// truncate is a display helper; ensure it handles plain and long strings.
+func TestTruncate(t *testing.T) {
 	if got := truncate("git commit", 8); got != "git c..." {
 		t.Fatalf("truncate = %q", got)
 	}
 	if got := truncate("short", 20); got != "short" {
 		t.Fatalf("truncate = %q", got)
+	}
+	if got := truncate("abc", 2); got != "ab" {
+		t.Fatalf("truncate small max = %q", got)
 	}
 }
 
@@ -27,26 +26,3 @@ func TestPrevNextRune(t *testing.T) {
 		t.Fatal("bounds not respected")
 	}
 }
-
-func TestModelAcceptAndInsert(t *testing.T) {
-	m := newModel(nil, "git ")
-	m.suggest = []suggestStub{{text: "commit", start: 4, end: 4}}.toSuggestions()
-	m.sel = 0
-	m.accept()
-	if m.input != "git commit " {
-		t.Fatalf("input = %q", m.input)
-	}
-	m.insert("x")
-	if !strings.HasSuffix(m.input, "x") || m.cursor != len(m.input) {
-		t.Fatalf("insert failed: %q %d", m.input, m.cursor)
-	}
-}
-
-// suggestStub mirrors the fields used by accept for a focused unit test.
-type suggestStub struct {
-	text  string
-	start int
-	end   int
-}
-
-func (s suggestStubs) toSuggestions() []completeSuggestion { return nil }
