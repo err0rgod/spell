@@ -114,13 +114,13 @@ func (a *Adapter) Refresh(ctx context.Context, fixtureDir string, logf func(form
 			for p := range paths {
 				text, err := capturePage(ctx, p)
 				mu.Lock()
-				defer mu.Unlock()
 				if err != nil {
 					failures++
 					logf("gcloud: failed %s: %v", p, err)
-					continue
+				} else {
+					pages[p] = text
 				}
-				pages[p] = text
+				mu.Unlock()
 			}
 		}()
 	}
