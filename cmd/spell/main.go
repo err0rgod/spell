@@ -138,7 +138,7 @@ func run(args []string) error {
 	if err != nil {
 		return &exitCoder{err: err, code: 2}
 	}
-	if cfg.showVersion {
+	if cfg.showVersion || (len(args) == 1 && (args[0] == "version")) {
 		fmt.Println("spell " + version)
 		return nil
 	}
@@ -262,12 +262,12 @@ func printHitsJSON(hits []search.Hit, names map[string]string) error {
 }
 
 func printHits(hits []search.Hit, names map[string]string, cfg *cliConfig) error {
+	if cfg.jsonOut {
+		return printHitsJSON(hits, names)
+	}
 	if len(hits) == 0 {
 		fmt.Println("No matching commands.")
 		return nil
-	}
-	if cfg.jsonOut {
-		return printHitsJSON(hits, names)
 	}
 	for i, h := range hits {
 		name := names[h.Tool]

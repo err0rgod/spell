@@ -136,7 +136,7 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		logf("[%s] version=%s entries=%d flags=%d args=%d fixtures=%d files/%d bytes in %dms",
 			id, tr.Tool.Version, len(tr.Entries), flags, args, files, size, time.Since(start).Milliseconds())
 	}
-	if len(results) == 0 {
+	if len(results) == 0 && len(opts.Adapters) > 0 {
 		return res, errors.New("no adapters selected")
 	}
 
