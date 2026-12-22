@@ -2,15 +2,14 @@
 
 Spell is a command companion for terminal tools. Programmatically generated
 per-tool SQLite spellbook packs power deterministic offline search,
-token-aware autocomplete, an embedded web app, and an optional grounded "cast"
-agent that can run validated commands.
+token-aware autocomplete, and an optional grounded "cast" agent that can run
+validated commands.
 
 ```
 spell "undo last commit"          deterministic search across every installed tool
 spell git commit --amend          command anatomy for the exact command
 spell cast "deploy my app"        grounded proposal, validated against the spellbook
 spell cast "rollback" -r          proposal + guarded execution with confirmation
-spell web                         embedded web app on 127.0.0.1:7777
 spell                             interactive mode with inline ghost-text completion
 ```
 
@@ -20,7 +19,7 @@ spell                             interactive mode with inline ghost-text comple
   an agent comes from a generated SQLite spellbook pack, built from real CLI
   help and models by per-tool adapters. Nothing is invented.
 - **Lookup is deterministic and offline.** Search, autocomplete, and the web
-  app never call an LLM or the network. FTS5 plus deterministic rescoring,
+  CLI never calls an LLM or the network. FTS5 plus deterministic rescoring,
   an intent lexicon, and bounded typo correction produce stable results across
   every installed pack.
 - **Network use is explicit.** `spell add` and `spell update` download verified
@@ -67,14 +66,6 @@ irm https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.ps1 
 
 Pass `-Version vX.Y.Z` or `-Dir DIR` when calling the script directly.
 
-### Docker
-
-A multi-arch image (`linux/amd64`, `linux/arm64`) runs the web app:
-
-```
-docker run --rm -p 7777:7777 ghcr.io/err0rgod/spell:latest
-```
-
 ### From source
 
 Requirements: Go 1.26 or newer. Cross-compilation needs no toolchain, because
@@ -108,7 +99,6 @@ Environment overrides:
 | `spell git commit --amend` | full anatomy for one command |
 | `spell cast "goal"` | grounded proposal from the cast agent |
 | `spell cast "goal" -r` | display, confirm, then run proposed commands |
-| `spell web --addr :7777` | embedded web app |
 | `spell list` | list bootstrap, installed, and available tool packs |
 | `spell add <tool>...` | download, verify, and install tool packs from the pack source |
 | `spell remove <tool>...` | remove installed packs (bootstrap packs cannot be removed) |
@@ -124,7 +114,6 @@ Flags are parsed anywhere on the line:
 - `--json`: JSON output for search, `spell list`, and `spell add`.
 - `--source URL_OR_DIR`: pack source for `add` and `update`; overrides
   `SPELL_PACKS_URL`.
-- `--addr ADDR`: listen address for the web app.
 
 ## Tool packs
 
@@ -264,16 +253,6 @@ Adding a tool requires only a new adapter package, fixtures, and one registry
 line. See [docs/adding-a-tool.md](docs/adding-a-tool.md) for the adapter
 contract, entry conventions, fixture layout, and test expectations.
 
-## Web app
-
-`spell web` serves the same spellbook at `http://127.0.0.1:7777`:
-
-- `/` search with token-aware autocomplete (`/api/search`, `/api/complete`)
-- `/tools` and `/tools/{tool}` browse tools with grouping, filtering, and
-  pagination for large tools such as aws
-- `/command/{id}` full command anatomy with flags, args, examples, and risks
-- no cast endpoint: the web app is read-only and offline
-
 ## Repository layout
 
 | Path | Purpose |
@@ -285,7 +264,6 @@ contract, entry conventions, fixture layout, and test expectations.
 | `internal/tui` | Bubble Tea inline ghost-text REPL |
 | `internal/agent` | grounded cast agent and provider client |
 | `internal/runner` | command display, confirmation, destructive guard, execution |
-| `internal/web` | embedded web app |
 | `internal/config` | provider and runtime configuration |
 | `internal/helptext` | shared help capture and sanitization helpers |
 | `internal/generate` | per-tool pack, manifest, and bootstrap builder |

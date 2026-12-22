@@ -26,13 +26,13 @@ indexers/<tool> --(fixtures)--> tools/spellgen --(build)--> spellbookdata/packs/
                                                 v
                     spellbook.Library over every per-tool database (Catalog)
                                                 |
-        +-----------------------+---------------+-----------+---------------+
-        |                       |                           |               |
-   cmd/spell CLI          internal/tui                internal/web     internal/agent
-   (search, anatomy,      (ghost-text)                (browse)         (cast, grounded)
-    pack management)                                                    |
-                                                                  internal/runner
-                                                       (confirm, guard, exec argv)
+        +-----------------------+-----------------------+---------------+
+        |                       |                       |               |
+   cmd/spell CLI          internal/tui            internal/agent
+   (search, anatomy,      (ghost-text)            (cast, grounded)
+    pack management)                                    |
+                                                  internal/runner
+                                             (confirm, guard, exec argv)
 ```
 
 Search and completion consume the `spellbook.Catalog` interface, which both a
@@ -99,7 +99,7 @@ for unknown tokens. An intent lexicon expands natural words ("undo" to
 deepest command path present in the catalog, and suggests tools, child
 commands, context flags (including inherited global flags), and short-flag
 clusters. Completion remains per-tool: it routes to the pack that owns the
-addressed tool. The TUI and the web `/api/complete` endpoint share this engine.
+addressed tool. The TUI and other front ends share this engine.
 
 ### agent (grounded cast)
 
@@ -119,13 +119,6 @@ steps, and executes argv directly through `os/exec` without a shell. The
 destructive guard combines spellbook risk hints with the runner's own
 deterministic checks on command verbs and known risky flags.
 
-### web (embedded app)
-
-`internal/web` serves server-rendered pages from `html/template` plus a small
-vanilla JS client that calls `/api/search` and `/api/complete`. Pages cover
-search, tool browsing with groups and pagination, and command anatomy. There
-is no cast endpoint; the web app performs no network calls of its own.
-
 ### helptext (capture helpers)
 
 `internal/helptext` normalizes captured CLI help: ANSI and OSC stripping,
@@ -137,8 +130,8 @@ AI agents (for example the Cloudflare agent-discovery banner and Railway
 
 1. The spellbook is the single source of truth. UI and agent text must be
    derivable from stored entries.
-2. Lookup paths are deterministic and offline; search, lookup, completion, and
-   the web app never call the network or an LLM.
+2. Lookup paths are deterministic and offline; search, lookup, and completion
+   never call the network or an LLM.
 3. Packs are verified before install: SHA-256, declared size, schema version,
    and exactly one advertised tool. Bootstrap packs are embedded in the binary
    and `spell remove` refuses them. Only `spell add`, `spell update`, and
@@ -150,6 +143,6 @@ AI agents (for example the Cloudflare agent-discovery banner and Railway
    confirmation unless `--yes` (non-destructive) or
    `--yes --allow-destructive` is passed.
 6. Adding a tool requires only a new adapter package, fixtures, and one
-   registry entry; schema, search, completion, web, agent, and runner stay
+   registry entry; schema, search, completion, agent, and runner stay
    tool-agnostic. Each adapter produces one single-tool pack, and related IDs
    must stay within that pack.

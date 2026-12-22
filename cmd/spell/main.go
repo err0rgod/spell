@@ -17,7 +17,6 @@ import (
 
 	"spell/internal/spellbook"
 	"spell/internal/tui"
-	"spell/internal/web"
 )
 
 // usageLines is the help text printed for -h. Keep it ASCII-only.
@@ -28,7 +27,6 @@ Usage:
   spell "undo last commit"   deterministic search
   spell git commit --amend   command lookup (tool tokens are detected)
   spell cast "goal" [-r]     grounded agent: propose (and optionally run)
-  spell web [--addr :7777]   embedded web app
 
 Tool packs:
   spell list                 list installed and available tools
@@ -48,7 +46,6 @@ Flags:
       --json     print search results as JSON
       --source URL  pack source for add/update (default: GitHub release assets,
                  override with SPELL_PACKS_URL)
-  --addr ADDR    listen address for spell web (default 127.0.0.1:7777)
       --version  print version and exit
   -h, --help     print this help
 
@@ -114,7 +111,6 @@ type cliConfig struct {
 	tool             string
 	limit            int
 	jsonOut          bool
-	addr             string
 	source           string
 	showVersion      bool
 	helpFlag         bool
@@ -127,13 +123,13 @@ var flagArity = map[string]bool{
 	"a": true, "cast": true, "r": true, "run": true,
 	"yes": true, "allow-destructive": true,
 	"t": false, "tool": false, "n": false, "limit": false,
-	"json": true, "addr": false, "source": false, "version": true,
+	"json": true, "source": false, "version": true,
 	"h": true, "help": true,
 }
 
 // reservedWords are spell's own subcommands; flags after them are spell flags.
 var reservedWords = map[string]bool{
-	"web": true, "cast": true, "help": true, "version": true,
+	"cast": true, "help": true, "version": true,
 	"list": true, "add": true, "remove": true, "rm": true, "update": true,
 }
 
@@ -141,7 +137,7 @@ var reservedWords = map[string]bool{
 // package stops at the first positional, so Spell scans tokens itself:
 //
 //   - flags before any positional are always spell flags
-//   - after a reserved word (web, cast, list, add, ...) spell flags continue
+//   - after a reserved word (cast, list, add, ...) spell flags continue
 //   - after a known tool token everything is passed through verbatim so
 //     `spell git commit --amend` reaches the tool parser
 //   - after a quoted multi-word query spell flags continue, so
@@ -213,7 +209,6 @@ func addFlagVars(fs *flag.FlagSet, cfg *cliConfig) {
 	fs.IntVar(&cfg.limit, "n", 10, "number of search results")
 	fs.IntVar(&cfg.limit, "limit", 10, "number of search results")
 	fs.BoolVar(&cfg.jsonOut, "json", false, "print search results as JSON")
-	fs.StringVar(&cfg.addr, "addr", "127.0.0.1:7777", "listen address for spell web")
 	fs.StringVar(&cfg.source, "source", "", "pack source for add and update")
 	fs.BoolVar(&cfg.showVersion, "version", false, "print version")
 	fs.BoolVar(&cfg.helpFlag, "h", false, "print help")
@@ -312,8 +307,6 @@ func run(args []string) error {
 		return runCast(ctx, lib, rest, cfg)
 	case len(rest) > 0 && rest[0] == "cast":
 		return runCast(ctx, lib, rest[1:], cfg)
-	case len(rest) == 1 && rest[0] == "web":
-		return runWeb(ctx, lib, cfg.addr)
 	case len(rest) == 0:
 		if len(lib.Stores()) == 0 {
 			return errNoTool
@@ -474,20 +467,6 @@ func knownToolSet(ctx context.Context, lib *spellbook.Library) (map[string]bool,
 		}
 	}
 	return known, nil
-}
-
-func runWeb(ctx context.Context, lib *spellbook.Library, addr string) error {
-	server, err := web.New(web.Options{Store: spellbook.Catalog(lib)})
-	if err != nil {
-		return fmt.Errorf("start web: %w", err)
-	}
-	err = server.ListenAndServe(ctx, addr, func(bound string) {
-		fmt.Printf("spell web listening on http://%s (Ctrl+C to stop)\n", bound)
-	})
-	if err != nil && ctx.Err() == nil {
-		return fmt.Errorf("web server: %w", err)
-	}
-	return nil
 }
 
 // printHitJSONForTests keeps the JSON encoding helper referenced when tests

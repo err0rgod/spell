@@ -19,11 +19,11 @@ func split(t *testing.T, args []string, strict bool) (flags []string, positional
 }
 
 func TestSplitFlagsInterspersed(t *testing.T) {
-	flags, positionals := split(t, []string{"web", "--addr", "127.0.0.1:7788"}, true)
-	if !reflect.DeepEqual(positionals, []string{"web"}) {
+	flags, positionals := split(t, []string{"cast", "--source", "dir", "rollback"}, true)
+	if !reflect.DeepEqual(positionals, []string{"cast", "rollback"}) {
 		t.Fatalf("positionals = %v", positionals)
 	}
-	if !reflect.DeepEqual(flags, []string{"--addr", "127.0.0.1:7788"}) {
+	if !reflect.DeepEqual(flags, []string{"--source", "dir"}) {
 		t.Fatalf("flags = %v", flags)
 	}
 
@@ -111,19 +111,6 @@ func TestSplitFlagsUnknownFlag(t *testing.T) {
 	}
 	if len(flags) != 0 || !reflect.DeepEqual(positionals, []string{"query"}) {
 		t.Fatalf("tolerant mode result: %v %v", flags, positionals)
-	}
-}
-
-func TestParseArgsWebWithAddr(t *testing.T) {
-	cfg, err := parseArgsStage([]string{"web", "--addr", "0.0.0.0:9999"}, testTools, true)
-	if err != nil {
-		t.Fatalf("parseArgsStage: %v", err)
-	}
-	if len(cfg.rest) != 1 || cfg.rest[0] != "web" {
-		t.Fatalf("rest = %v", cfg.rest)
-	}
-	if cfg.addr != "0.0.0.0:9999" {
-		t.Fatalf("addr = %q", cfg.addr)
 	}
 }
 

@@ -29,7 +29,7 @@ func TestMaybeRunPackCommandDispatch(t *testing.T) {
 		{[]string{"update"}, "update"},
 		{[]string{"git", "commit"}, ""},
 		{[]string{"cast", "deploy"}, ""},
-		{[]string{"web"}, ""},
+		{[]string{"cast", "deploy"}, ""},
 		{[]string{"undo last commit"}, ""},
 	}
 	for _, tc := range cases {
