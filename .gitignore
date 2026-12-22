@@ -1,0 +1,11 @@
+# Binaries
+/spell
+/spell.exe
+/dist/
+*.test
+*.out
+coverage.*
+
+# Local tool downloads and scratch space
+/.toolbin/
+/tmp/

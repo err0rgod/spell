@@ -1,0 +1,401 @@
+// Package tui implements Spell's interactive command line with inline
+// ghost-text autocomplete backed by the spellbook completion engine.
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"spell/internal/complete"
+	"spell/internal/display"
+	"spell/internal/search"
+	"spell/internal/spellbook"
+)
+
+var (
+	promptStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("6"))
+	cursorStyle = lipgloss.NewStyle().Reverse(true)
+	ghostStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+	hintStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+	titleStyle  = lipgloss.NewStyle().Bold(true)
+)
+
+// Options configures an interactive session.
+type Options struct {
+	Store   *spellbook.Store
+	Initial string
+}
+
+// Run starts the interactive ghost-text session and blocks until the user
+// exits with Ctrl+C, Ctrl+D, or the quit key.
+func Run(ctx context.Context, opts Options) error {
+	if opts.Store == nil {
+		return errors.New("tui: store is required")
+	}
+	m := newModel(opts.Store, opts.Initial)
+	p := tea.NewProgram(m)
+	_, err := p.Run()
+	return err
+}
+
+type model struct {
+	store    *spellbook.Store
+	engine   *complete.Engine
+	input    string
+	cursor   int
+	suggest  []complete.Suggestion
+	sel      int
+	history  []string
+	histIdx  int
+	results  []string
+	width    int
+	hintErr  string
+	tools    []spellbook.ToolInfo
+	toolName map[string]string
+}
+
+func newModel(store *spellbook.Store, initial string) *model {
+	m := &model{
+		store:  store,
+		engine: complete.New(store),
+		input:  initial,
+		cursor: len(initial),
+	}
+	m.refresh()
+	return m
+}
+
+// Init implements tea.Model.
+func (m *model) Init() tea.Cmd {
+	return nil
+}
+
+// refresh recomputes completion candidates for the current input and cursor.
+func (m *model) refresh() {
+	s, err := m.engine.Suggest(context.Background(), m.input, m.cursor)
+	if err != nil {
+		m.hintErr = err.Error()
+		m.suggest = nil
+		m.sel = 0
+		return
+	}
+	m.hintErr = ""
+	m.suggest = s
+	if m.sel >= len(m.suggest) {
+		m.sel = 0
+	}
+}
+
+func prevRune(s string, i int) int {
+	if i <= 0 {
+		return 0
+	}
+	_, size := utf8.DecodeLastRuneInString(s[:i])
+	return i - size
+}
+
+func nextRune(s string, i int) int {
+	if i >= len(s) {
+		return len(s)
+	}
+	_, size := utf8.DecodeRuneInString(s[i:])
+	return i + size
+}
+
+func (m *model) insert(text string) {
+	m.input = m.input[:m.cursor] + text + m.input[m.cursor:]
+	m.cursor += len(text)
+	m.sel = 0
+	m.refresh()
+}
+
+func (m *model) accept() {
+	if len(m.suggest) == 0 || m.sel < 0 || m.sel >= len(m.suggest) {
+		return
+	}
+	s := m.suggest[m.sel]
+	start, end := s.ReplaceStart, s.ReplaceEnd
+	if start < 0 || end > len(m.input) || start > end {
+		return
+	}
+	next := m.input[:start] + s.Text + m.input[end:]
+	cur := start + len(s.Text)
+	if cur == len(next) && (cur == 0 || next[cur-1] != ' ') {
+		next += " "
+		cur++
+	}
+	m.input = next
+	m.cursor = cur
+	m.sel = 0
+	m.refresh()
+}
+
+func (m *model) deleteWord() {
+	i := m.cursor
+	for i > 0 && m.input[i-1] == ' ' {
+		i--
+	}
+	for i > 0 && m.input[i-1] != ' ' {
+		i = prevRune(m.input, i)
+	}
+	m.input = m.input[:i] + m.input[m.cursor:]
+	m.cursor = i
+	m.sel = 0
+	m.refresh()
+}
+
+func (m *model) submit() {
+	line := strings.TrimSpace(m.input)
+	if line == "" {
+		m.results = nil
+		m.refresh()
+		return
+	}
+	if len(m.history) == 0 || m.history[len(m.history)-1] != line {
+		m.history = append(m.history, line)
+	}
+	m.histIdx = len(m.history)
+	m.results = m.lookup(line)
+	m.refresh()
+}
+
+func (m *model) loadTools() {
+	if m.tools != nil {
+		return
+	}
+	tools, err := m.store.Tools(context.Background())
+	if err != nil {
+		return
+	}
+	m.tools = tools
+	m.toolName = display.ToolNameMap(tools)
+}
+
+func (m *model) lookup(line string) []string {
+	ctx := context.Background()
+	m.loadTools()
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return nil
+	}
+	if tool, err := m.store.Tool(ctx, fields[0]); err == nil {
+		rest := fields[1:]
+		var path []string
+		for _, tok := range rest {
+			if strings.HasPrefix(tok, "-") {
+				break
+			}
+			path = append(path, tok)
+		}
+		if e, err := m.store.EntryByPath(ctx, tool.ID, path); err == nil {
+			return display.AnatomyLines(e, tool)
+		}
+		query := strings.Join(rest, " ")
+		if query == "" {
+			query = fields[0]
+		}
+		eng := search.New(m.store.DB())
+		hits, err := eng.Search(ctx, query, search.Options{Tool: tool.ID, Limit: 12})
+		if err != nil {
+			return []string{"Search error: " + err.Error()}
+		}
+		if len(hits) == 0 {
+			return []string{fmt.Sprintf("No command in %s matches %q.", tool.Name, query)}
+		}
+		out := []string{fmt.Sprintf("No exact command for %q. Matching commands:", line)}
+		return append(out, display.HitLines(hits, m.toolName)...)
+	}
+	eng := search.New(m.store.DB())
+	hits, err := eng.Search(ctx, line, search.Options{Limit: 12})
+	if err != nil {
+		return []string{"Search error: " + err.Error()}
+	}
+	if len(hits) == 0 {
+		return []string{fmt.Sprintf("No commands match %q.", line)}
+	}
+	return display.HitLines(hits, m.toolName)
+}
+
+// Update implements tea.Model.
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		return m, nil
+	case tea.KeyMsg:
+		switch msg.String() {
+		case "ctrl+c", "ctrl+d":
+			return m, tea.Quit
+		case "esc":
+			m.suggest = nil
+			m.hintErr = ""
+			return m, nil
+		case "tab":
+			m.accept()
+			return m, nil
+		case "right":
+			if len(m.suggest) > 0 {
+				m.accept()
+			} else if m.cursor < len(m.input) {
+				m.cursor = nextRune(m.input, m.cursor)
+				m.refresh()
+			}
+			return m, nil
+		case "left":
+			if m.cursor > 0 {
+				m.cursor = prevRune(m.input, m.cursor)
+				m.refresh()
+			}
+			return m, nil
+		case "up", "ctrl+p":
+			if len(m.suggest) > 1 {
+				m.sel = (m.sel - 1 + len(m.suggest)) % len(m.suggest)
+				return m, nil
+			}
+			if m.histIdx > 0 {
+				m.histIdx--
+				m.input = m.history[m.histIdx]
+				m.cursor = len(m.input)
+				m.sel = 0
+				m.refresh()
+			}
+			return m, nil
+		case "down", "ctrl+n":
+			if len(m.suggest) > 1 {
+				m.sel = (m.sel + 1) % len(m.suggest)
+				return m, nil
+			}
+			if m.histIdx < len(m.history)-1 {
+				m.histIdx++
+				m.input = m.history[m.histIdx]
+			} else {
+				m.histIdx = len(m.history)
+				m.input = ""
+			}
+			m.cursor = len(m.input)
+			m.sel = 0
+			m.refresh()
+			return m, nil
+		case "home", "ctrl+a":
+			m.cursor = 0
+			m.refresh()
+			return m, nil
+		case "end", "ctrl+e":
+			m.cursor = len(m.input)
+			m.refresh()
+			return m, nil
+		case "backspace":
+			if m.cursor > 0 {
+				p := prevRune(m.input, m.cursor)
+				m.input = m.input[:p] + m.input[m.cursor:]
+				m.cursor = p
+				m.sel = 0
+				m.refresh()
+			}
+			return m, nil
+		case "delete":
+			if m.cursor < len(m.input) {
+				n := nextRune(m.input, m.cursor)
+				m.input = m.input[:m.cursor] + m.input[n:]
+				m.sel = 0
+				m.refresh()
+			}
+			return m, nil
+		case "ctrl+w":
+			m.deleteWord()
+			return m, nil
+		case "ctrl+u":
+			m.input = ""
+			m.cursor = 0
+			m.sel = 0
+			m.refresh()
+			return m, nil
+		case "enter":
+			m.submit()
+			return m, nil
+		}
+		if msg.Type == tea.KeyRunes || msg.String() == " " {
+			text := string(msg.Runes)
+			if msg.String() == " " && text == "" {
+				text = " "
+			}
+			m.insert(text)
+		}
+	}
+	return m, nil
+}
+
+func (m *model) renderInput() string {
+	before := m.input[:m.cursor]
+	after := m.input[m.cursor:]
+	cursorChar := " "
+	rest := ""
+	if after != "" {
+		r, size := utf8.DecodeRuneInString(after)
+		cursorChar = string(r)
+		rest = after[size:]
+	}
+	ghost := ""
+	if len(m.suggest) > 0 && m.sel >= 0 && m.sel < len(m.suggest) {
+		ghost = m.suggest[m.sel].Append
+	}
+	return promptStyle.Render("spell> ") + before + cursorStyle.Render(cursorChar) + ghostStyle.Render(ghost) + rest
+}
+
+func (m *model) hint() string {
+	if m.hintErr != "" {
+		return hintStyle.Render("completion error: " + m.hintErr)
+	}
+	if len(m.suggest) > 0 && m.sel >= 0 && m.sel < len(m.suggest) {
+		s := m.suggest[m.sel]
+		text := fmt.Sprintf("%d/%d  %s", m.sel+1, len(m.suggest), s.Display)
+		if s.Description != "" {
+			text += "  " + s.Description
+		}
+		if len(m.suggest) > 1 {
+			text += "  (Up/Down to cycle)"
+		}
+		return hintStyle.Render("  " + truncate(text, 140))
+	}
+	return hintStyle.Render("  Tab/Right accept | Up/Down cycle | Esc dismiss | Enter lookup | Ctrl+C exit")
+}
+
+func truncate(s string, max int) string {
+	if max <= 0 || utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	r := []rune(s)
+	if max <= 3 {
+		return string(r[:max])
+	}
+	return string(r[:max-3]) + "..."
+}
+
+// View implements tea.Model.
+func (m *model) View() string {
+	lines := []string{
+		titleStyle.Render("Spell interactive mode"),
+		m.renderInput(),
+		m.hint(),
+	}
+	if len(m.results) > 0 {
+		lines = append(lines, "")
+		res := m.results
+		if len(res) > 36 {
+			res = res[:36]
+		}
+		for _, l := range res {
+			if m.width > 0 {
+				l = truncate(l, m.width)
+			}
+			lines = append(lines, l)
+		}
+	}
+	return strings.Join(lines, "\n") + "\n"
+}

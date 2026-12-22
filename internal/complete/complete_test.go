@@ -1,0 +1,174 @@
+package complete_test
+
+import (
+	"context"
+	"testing"
+
+	"spell/internal/complete"
+	"spell/internal/testbook"
+)
+
+func suggest(t *testing.T, eng *complete.Engine, line string, cursor int) []complete.Suggestion {
+	t.Helper()
+	s, err := eng.Suggest(context.Background(), line, cursor)
+	if err != nil {
+		t.Fatalf("Suggest(%q, %d): %v", line, cursor, err)
+	}
+	return s
+}
+
+func find(s []complete.Suggestion, text string) *complete.Suggestion {
+	for i := range s {
+		if s[i].Text == text {
+			return &s[i]
+		}
+	}
+	return nil
+}
+
+func TestToolCompletion(t *testing.T) {
+	store := testbook.BuildStore(t)
+	eng := complete.New(store)
+
+	all := suggest(t, eng, "", 0)
+	if find(all, "git") == nil || find(all, "cloudflare") == nil {
+		t.Fatalf("expected git and cloudflare in tool suggestions, got %+v", all)
+	}
+	if find(all, "cf") != nil {
+		t.Fatalf("aliases should not duplicate canonical names for empty prefix")
+	}
+
+	s := suggest(t, eng, "cl", 2)
+	c := find(s, "cloudflare")
+	if c == nil || c.Append != "oudflare" || c.Kind != complete.KindTool || c.ReplaceStart != 0 || c.ReplaceEnd != 2 {
+		t.Fatalf("unexpected cloudflare suggestion: %+v", s)
+	}
+
+	alias := suggest(t, eng, "cf", 2)
+	a := find(alias, "cf")
+	if a == nil || a.Kind != complete.KindTool || a.Display != "cf (cloudflare)" {
+		t.Fatalf("expected cf alias suggestion, got %+v", alias)
+	}
+}
+
+func TestSubcommandCompletion(t *testing.T) {
+	store := testbook.BuildStore(t)
+	eng := complete.New(store)
+
+	s := suggest(t, eng, "git ", 4)
+	c := find(s, "commit")
+	if c == nil || c.Append != "commit" || c.Kind != complete.KindCommand || c.ReplaceStart != 4 || c.ReplaceEnd != 4 {
+		t.Fatalf("unexpected git subcommands: %+v", s)
+	}
+	if find(s, "reset") == nil || find(s, "revert") == nil {
+		t.Fatalf("expected reset and revert suggestions, got %+v", s)
+	}
+
+	s = suggest(t, eng, "git com", 7)
+	c = find(s, "commit")
+	if c == nil || c.Append != "mit" || c.ReplaceStart != 4 || c.ReplaceEnd != 7 {
+		t.Fatalf("unexpected git com suggestion: %+v", s)
+	}
+	if find(s, "clean") != nil {
+		t.Fatalf("clean should not match prefix com: %+v", s)
+	}
+
+	// Cursor in the middle of a token completes from the prefix up to cursor
+	// and replaces the whole token.
+	s = suggest(t, eng, "git commX", 8)
+	c = find(s, "commit")
+	if c == nil || c.Append != "it" || c.ReplaceEnd != 9 {
+		t.Fatalf("unexpected mid-token suggestion: %+v", s)
+	}
+
+	// Alias resolves to the canonical tool.
+	s = suggest(t, eng, "cf dns records ", 15)
+	c = find(s, "list")
+	if c == nil || c.Kind != complete.KindCommand {
+		t.Fatalf("expected alias resolution to suggest list, got %+v", s)
+	}
+
+	if s := suggest(t, eng, "nosuchtool ", 11); len(s) != 0 {
+		t.Fatalf("expected no suggestions for unknown tool, got %+v", s)
+	}
+	if s := suggest(t, eng, "git commit message", 18); len(s) != 0 {
+		t.Fatalf("expected no suggestions for argument value, got %+v", s)
+	}
+}
+
+func TestFlagCompletion(t *testing.T) {
+	store := testbook.BuildStore(t)
+	eng := complete.New(store)
+
+	s := suggest(t, eng, "git commit --am", 15)
+	f := find(s, "--amend")
+	if f == nil || f.Append != "end" || f.Kind != complete.KindFlag || f.Description == "" || f.ReplaceStart != 11 || f.ReplaceEnd != 15 {
+		t.Fatalf("unexpected amend suggestion: %+v", s)
+	}
+
+	s = suggest(t, eng, "git commit --", 13)
+	for _, name := range []string{"--amend", "--message", "--all", "--no-verify"} {
+		if find(s, name) == nil {
+			t.Fatalf("expected %s in long flag suggestions, got %+v", name, s)
+		}
+	}
+	if find(s, "--amend").Display != "--amend" {
+		t.Fatalf("bool flag display should not include a type: %q", find(s, "--amend").Display)
+	}
+	if find(s, "--message").Display != "--message <string>" {
+		t.Fatalf("value flag display should include type: %q", find(s, "--message").Display)
+	}
+
+	s = suggest(t, eng, "git commit -", 12)
+	if find(s, "-m") == nil || find(s, "-a") == nil {
+		t.Fatalf("expected short flags for bare dash, got %+v", s)
+	}
+	if s[0].Text != "-m" && s[0].Text != "-a" {
+		t.Fatalf("short flags should come first for a bare dash, got %+v", s)
+	}
+	if find(s, "--amend") == nil {
+		t.Fatalf("expected long flags after short flags for a bare dash, got %+v", s)
+	}
+
+	s = suggest(t, eng, "git commit -m", 13)
+	if find(s, "-m") == nil {
+		t.Fatalf("expected short flag -m, got %+v", s)
+	}
+	if find(s, "--message") != nil {
+		t.Fatalf("typing -m should not suggest --message, got %+v", s)
+	}
+
+	// Single-dash long flags (terraform style).
+	s = suggest(t, eng, "terraform plan -", 16)
+	if find(s, "-var") == nil || find(s, "-auto-approve") == nil {
+		t.Fatalf("expected single-dash long flags, got %+v", s)
+	}
+	if v := find(s, "-var"); v.Append != "var" || v.Display != "-var <string>" {
+		t.Fatalf("unexpected -var suggestion: %+v", v)
+	}
+
+	// Root command with no subcommands suggests flags.
+	s = suggest(t, eng, "curl --da", 9)
+	if f := find(s, "--data"); f == nil || f.Append != "ta" || f.Kind != complete.KindFlag {
+		t.Fatalf("expected --data suggestion for curl, got %+v", s)
+	}
+
+	// Global flags are available on subcommands.
+	s = suggest(t, eng, "aws s3api put-object --re", 26)
+	if f := find(s, "--region"); f == nil || f.Kind != complete.KindFlag {
+		t.Fatalf("expected inherited global flag --region, got %+v", s)
+	}
+}
+
+func TestCursorAtWhitespace(t *testing.T) {
+	store := testbook.BuildStore(t)
+	eng := complete.New(store)
+	s := suggest(t, eng, "git ", 4)
+	if len(s) == 0 {
+		t.Fatal("expected suggestions at end of trailing space")
+	}
+	s = suggest(t, eng, "git", 3)
+	if find(s, "git") == nil {
+		t.Fatalf("expected exact tool suggestion for git, got %+v", s)
+	}
+}

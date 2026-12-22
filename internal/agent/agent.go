@@ -1,0 +1,241 @@
+// Package agent implements Spell's grounded cast agent. It retrieves relevant
+// spellbook entries with deterministic search, asks an OpenAI-compatible model
+// to choose among them, and validates every proposed command against the
+// retrieved entries before returning it. It never executes commands itself.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"spell/internal/runner"
+	"spell/internal/search"
+	"spell/internal/spellbook"
+	"spell/internal/textutil"
+)
+
+// Proposal is a validated command step. Every proposal has been checked
+// against the retrieved spellbook entries: the tool, command path, and flags
+// all exist there.
+type Proposal struct {
+	Argv        []string `json:"argv"`
+	Explanation string   `json:"explanation"`
+	EntryID     string   `json:"entry_id"`
+	Tool        string   `json:"tool"`
+	RiskHints   []string `json:"risk_hints,omitempty"`
+	Destructive bool     `json:"destructive"`
+}
+
+// Result is the outcome of a cast request.
+type Result struct {
+	Goal      string     `json:"goal"`
+	Proposals []Proposal `json:"proposals"`
+	Note      string     `json:"note,omitempty"`
+	Retrieved int        `json:"retrieved"`
+	Model     string     `json:"model,omitempty"`
+}
+
+// Agent proposes grounded commands for a goal.
+type Agent struct {
+	Store  *spellbook.Store
+	Search *search.Engine
+	Client *Client
+
+	// MaxEntries bounds how many retrieved entries are sent to the model.
+	// Values below one default to 20.
+	MaxEntries int
+	// ContextBudget bounds the size of the spellbook context in bytes.
+	// Values below one default to 16000.
+	ContextBudget int
+	// MaxSteps bounds the number of steps accepted from the model.
+	// Values below one default to 8.
+	MaxSteps int
+}
+
+// New creates an agent backed by store and client.
+func New(store *spellbook.Store, client *Client) *Agent {
+	return &Agent{
+		Store:         store,
+		Search:        search.New(store.DB()),
+		Client:        client,
+		MaxEntries:    20,
+		ContextBudget: 16000,
+		MaxSteps:      8,
+	}
+}
+
+// castResponse is the JSON shape requested from the model.
+type castResponse struct {
+	Steps []struct {
+		Argv        []string `json:"argv"`
+		Explanation string   `json:"explanation"`
+	} `json:"steps"`
+	Note string `json:"note"`
+}
+
+// Propose retrieves spellbook entries for goal, asks the model for commands,
+// and validates every proposed command against the retrieved entries. If no
+// entries match the goal, the model is not called.
+func (a *Agent) Propose(ctx context.Context, goal string) (Result, error) {
+	goal = strings.TrimSpace(goal)
+	res := Result{Goal: goal}
+	if goal == "" {
+		return res, errors.New("cast: goal is empty")
+	}
+	if a == nil || a.Store == nil || a.Client == nil {
+		return res, errors.New("cast: agent is not configured")
+	}
+	if a.Search == nil {
+		a.Search = search.New(a.Store.DB())
+	}
+	maxEntries := a.MaxEntries
+	if maxEntries <= 0 {
+		maxEntries = 20
+	}
+	budget := a.ContextBudget
+	if budget <= 0 {
+		budget = 16000
+	}
+	maxSteps := a.MaxSteps
+	if maxSteps <= 0 {
+		maxSteps = 8
+	}
+
+	hits, err := a.Search.Search(ctx, goal, search.Options{Limit: maxEntries})
+	if err != nil {
+		return res, fmt.Errorf("cast: retrieve spellbook entries: %w", err)
+	}
+	tools, err := a.Store.Tools(ctx)
+	if err != nil {
+		return res, fmt.Errorf("cast: load tools: %w", err)
+	}
+	toolByID := make(map[string]spellbook.ToolInfo, len(tools))
+	for _, t := range tools {
+		toolByID[t.ID] = t
+	}
+	allowed := make(map[string]struct{}, len(hits))
+	var retrieved []contextEntry
+	for _, h := range hits {
+		e, err := a.Store.Entry(ctx, h.EntryID)
+		if err != nil {
+			if errors.Is(err, spellbook.ErrNotFound) {
+				continue
+			}
+			return res, fmt.Errorf("cast: load entry %s: %w", h.EntryID, err)
+		}
+		tool, ok := toolByID[e.Tool]
+		if !ok {
+			continue
+		}
+		if _, dup := allowed[e.ID]; dup {
+			continue
+		}
+		allowed[e.ID] = struct{}{}
+		retrieved = append(retrieved, contextEntry{Tool: tool, Entry: *e})
+	}
+	res.Retrieved = len(retrieved)
+	if len(retrieved) == 0 {
+		res.Note = fmt.Sprintf("No spellbook entries match %q.", goal)
+		return res, nil
+	}
+	sortContext(retrieved)
+
+	messages := buildMessages(goal, retrieved, budget)
+	content, err := a.Client.Complete(ctx, messages)
+	if err != nil {
+		return res, fmt.Errorf("cast: %w", err)
+	}
+	res.Model = a.Client.provider.Model
+	parsed, err := parseCastResponse(content)
+	if err != nil {
+		return res, fmt.Errorf("cast: model response rejected: %w", err)
+	}
+	if len(parsed.Steps) > maxSteps {
+		return res, fmt.Errorf("cast: model proposed %d steps, which exceeds the limit of %d", len(parsed.Steps), maxSteps)
+	}
+	if len(parsed.Steps) == 0 {
+		res.Note = strings.TrimSpace(parsed.Note)
+		if res.Note == "" {
+			res.Note = "The model did not propose a command for this goal."
+		}
+		return res, nil
+	}
+
+	cache := make(toolCache)
+	for i, step := range parsed.Steps {
+		resolved, err := resolveArgv(ctx, a.Store, cache, step.Argv, allowed)
+		if err != nil {
+			return Result{Goal: goal, Retrieved: res.Retrieved}, fmt.Errorf("cast: proposal rejected at step %d (%s): %w", i+1, runner.FormatArgv(step.Argv), err)
+		}
+		explanation := textutil.NormalizeSpace(step.Explanation)
+		if explanation == "" {
+			explanation = resolved.Entry.Summary
+		}
+		res.Proposals = append(res.Proposals, Proposal{
+			Argv:        resolved.Argv,
+			Explanation: explanation,
+			EntryID:     resolved.Entry.ID,
+			Tool:        resolved.Entry.Tool,
+			RiskHints:   append([]string(nil), resolved.Entry.RiskHints...),
+			Destructive: runner.IsDestructive(resolved.Argv, resolved.Entry.RiskHints),
+		})
+	}
+	return res, nil
+}
+
+// parseCastResponse extracts the JSON object from model content. It tolerates
+// markdown code fences and leading or trailing prose around the JSON object.
+func parseCastResponse(content string) (castResponse, error) {
+	var out castResponse
+	text := strings.TrimSpace(content)
+	text = strings.TrimPrefix(text, "```json")
+	text = strings.TrimPrefix(text, "```JSON")
+	text = strings.TrimPrefix(text, "```")
+	text = strings.TrimSuffix(text, "```")
+	text = strings.TrimSpace(text)
+	start := strings.IndexByte(text, '{')
+	end := strings.LastIndexByte(text, '}')
+	if start < 0 || end < start {
+		return out, errors.New("response did not contain a JSON object")
+	}
+	raw := text[start : end+1]
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return out, fmt.Errorf("invalid JSON response: %w", err)
+	}
+	return out, nil
+}
+
+// HasPlaceholder reports whether any argument contains an angle-bracket
+// placeholder such as <bucket-name>. Commands with placeholders are shown to
+// the user but must not be executed until the values are filled in.
+func HasPlaceholder(argv []string) bool {
+	for _, a := range argv {
+		open := strings.IndexByte(a, '<')
+		if open < 0 {
+			continue
+		}
+		if strings.IndexByte(a[open+1:], '>') > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ToRunnerCommands converts validated proposals into runner commands.
+func ToRunnerCommands(proposals []Proposal) []runner.Command {
+	cmds := make([]runner.Command, 0, len(proposals))
+	for _, p := range proposals {
+		cmds = append(cmds, runner.Command{
+			Argv:        append([]string(nil), p.Argv...),
+			Explanation: p.Explanation,
+			Destructive: p.Destructive,
+			RiskHints:   append([]string(nil), p.RiskHints...),
+			Tool:        p.Tool,
+			EntryID:     p.EntryID,
+		})
+	}
+	return cmds
+}
