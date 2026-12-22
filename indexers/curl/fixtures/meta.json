@@ -1,0 +1,9 @@
+{
+  "id": "curl",
+  "name": "curl",
+  "summary": "Transfer data from or to a server",
+  "version": "8.23.0",
+  "source_kind": "help",
+  "source_ref": "https://curl.se/docs/manpage.html",
+  "adapter_version": "1"
+}

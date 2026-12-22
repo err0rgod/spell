@@ -1,0 +1,9 @@
+{
+  "tool": "awscli",
+  "name": "aws",
+  "version": "1.44.18",
+  "botocore_version": "1.44.18",
+  "aws_cli_version": "2.43.2",
+  "source_ref": "https://github.com/boto/botocore/tree/v1.44.18/botocore/data",
+  "notes": "Global options follow the documented AWS CLI 2.43.2 set. --cli-pager, --paginate, and --no-cli-binary-format do not exist in this CLI version and are omitted. --max-items and --page-size are recorded only for paginated operations, which is the only place the CLI accepts them. --dry-run appears as a per-operation parameter wherever the API supports it. Operation entries carry a compact global subset to bound database size; service entries carry the full set."
+}

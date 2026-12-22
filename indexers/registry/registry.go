@@ -3,9 +3,23 @@
 package registry
 
 import (
+	"spell/indexers/awscli"
 	"spell/indexers/cloudflare"
+	"spell/indexers/curl"
+	"spell/indexers/docker"
+	"spell/indexers/flyctl"
+	"spell/indexers/gh"
 	"spell/indexers/git"
+	"spell/indexers/helm"
+	"spell/indexers/kubectl"
+	"spell/indexers/netlify"
+	"spell/indexers/railway"
+	"spell/indexers/rclone"
 	"spell/indexers/render"
+	"spell/indexers/stripe"
+	"spell/indexers/supabase"
+	"spell/indexers/terraform"
+	"spell/indexers/vercel"
 	"spell/internal/spellbook"
 )
 
@@ -13,7 +27,21 @@ import (
 func Adapters() []spellbook.Adapter {
 	return []spellbook.Adapter{
 		git.New(),
+		awscli.New(),
 		cloudflare.New(),
 		render.New(),
+		gh.New(),
+		docker.New(),
+		kubectl.New(),
+		curl.New(),
+		terraform.New(),
+		vercel.New(),
+		netlify.New(),
+		flyctl.New(),
+		railway.New(),
+		supabase.New(),
+		helm.New(),
+		stripe.New(),
+		rclone.New(),
 	}
 }

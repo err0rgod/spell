@@ -1,0 +1,13 @@
+{
+  "id": "flyctl",
+  "name": "flyctl",
+  "aliases": [
+    "fly"
+  ],
+  "summary": "flyctl is the command line interface for Fly.io, for deploying and managing applications, machines, and databases.",
+  "version": "0.5.39",
+  "version_output": "flyctl.exe version 0.5.39",
+  "source_kind": "help",
+  "source_ref": "flyctl --help and flyctl \u003ccommand\u003e --help output, flyctl 0.5.39",
+  "adapter_version": "1"
+}

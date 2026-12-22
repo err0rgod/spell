@@ -1,0 +1,9 @@
+{
+  "id": "docker",
+  "name": "docker",
+  "summary": "A self-sufficient runtime for containers",
+  "version": "29.10.2",
+  "source_kind": "help",
+  "source_ref": "https://docs.docker.com/reference/cli/docker/",
+  "adapter_version": "1"
+}

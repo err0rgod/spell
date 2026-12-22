@@ -27,6 +27,7 @@ func main() {
 	refresh := flag.Bool("refresh", false, "recapture fixtures from local binaries or pinned sources before indexing")
 	check := flag.Bool("check", false, "verify that the committed snapshot matches the fixtures instead of writing")
 	only := flag.String("only", "", "comma-separated tool IDs to process")
+	skip := flag.String("skip", "", "comma-separated tool IDs to exclude (use for oversized adapters while developing)")
 	jsonOut := flag.Bool("json", false, "print the summary as JSON")
 	quiet := flag.Bool("quiet", false, "suppress progress logs")
 	flag.Usage = func() {
@@ -38,10 +39,15 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	var onlyList []string
+	var onlyList, skipList []string
 	for _, id := range strings.Split(*only, ",") {
 		if id = strings.TrimSpace(id); id != "" {
 			onlyList = append(onlyList, id)
+		}
+	}
+	for _, id := range strings.Split(*skip, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			skipList = append(skipList, id)
 		}
 	}
 	opts := generate.Options{
@@ -50,6 +56,7 @@ func main() {
 		Refresh:  *refresh,
 		Check:    *check,
 		Only:     onlyList,
+		Skip:     skipList,
 	}
 	if !*quiet {
 		opts.Logf = func(format string, args ...any) {

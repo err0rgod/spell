@@ -1,0 +1,10 @@
+{
+  "id": "terraform",
+  "name": "terraform",
+  "summary": "Terraform is a tool for building, changing, and versioning infrastructure safely and efficiently.",
+  "version": "1.17.3",
+  "version_output": "Terraform v1.17.3\non windows_amd64",
+  "source_kind": "help",
+  "source_ref": "terraform -help and terraform \u003ccommand\u003e -help output, Terraform 1.17.3",
+  "adapter_version": "1"
+}

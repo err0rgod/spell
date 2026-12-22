@@ -32,6 +32,8 @@ type Options struct {
 	Check bool
 	// Only limits generation to the listed tool IDs when non-empty.
 	Only []string
+	// Skip excludes the listed tool IDs when non-empty.
+	Skip []string
 	// Logf receives progress messages. Nil discards output.
 	Logf func(format string, args ...any)
 }
@@ -80,6 +82,12 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 			only[id] = struct{}{}
 		}
 	}
+	skip := make(map[string]struct{}, len(opts.Skip))
+	for _, id := range opts.Skip {
+		if id = strings.TrimSpace(id); id != "" {
+			skip[id] = struct{}{}
+		}
+	}
 
 	var results []spellbook.Result
 	seen := make(map[string]struct{})
@@ -93,6 +101,10 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 			if _, ok := only[id]; !ok {
 				continue
 			}
+		}
+		if _, ok := skip[id]; ok {
+			logf("[%s] skipped", id)
+			continue
 		}
 		fixtureDir := filepath.Join(root, "indexers", id, "fixtures")
 		if opts.Refresh {

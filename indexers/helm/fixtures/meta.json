@@ -1,0 +1,10 @@
+{
+  "id": "helm",
+  "name": "helm",
+  "summary": "Helm is the package manager for Kubernetes.",
+  "version": "4.3.3",
+  "version_output": "version.BuildInfo{Version:\"v4.3.3\", GitCommit:\"cd79a8946f4c14b5c153fe988f14d0b2fe32f11c\", GitTreeState:\"clean\", GoVersion:\"go1.27.4\", KubeClientVersion:\"v1.37\"}",
+  "source_kind": "help",
+  "source_ref": "helm --help and helm \u003ccommand\u003e --help output, Helm v4.3.3",
+  "adapter_version": "1"
+}

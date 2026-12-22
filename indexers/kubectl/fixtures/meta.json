@@ -1,0 +1,9 @@
+{
+  "id": "kubectl",
+  "name": "kubectl",
+  "summary": "kubectl controls the Kubernetes cluster manager.",
+  "version": "1.36.1",
+  "source_kind": "help",
+  "source_ref": "https://kubernetes.io/docs/reference/kubectl/",
+  "adapter_version": "1"
+}

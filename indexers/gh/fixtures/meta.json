@@ -1,0 +1,9 @@
+{
+  "id": "gh",
+  "name": "gh",
+  "summary": "Work seamlessly with GitHub from the command line.",
+  "version": "2.106.0",
+  "source_kind": "help",
+  "source_ref": "https://cli.github.com/manual",
+  "adapter_version": "1"
+}

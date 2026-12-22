@@ -1,0 +1,418 @@
+// Package helm implements the spellbook adapter for the Helm package manager
+// for Kubernetes.
+//
+// Fixtures hold sanitized Cobra help output for the root command, the
+// top-level commands, and their direct subcommands, keyed by command path.
+// Index parses the committed fixtures offline; Refresh re-captures them from
+// a local helm binary.
+package helm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"spell/internal/helptext"
+	"spell/internal/spellbook"
+)
+
+const (
+	// ToolID is the stable spellbook identifier for Helm.
+	ToolID = "helm"
+
+	toolName       = "helm"
+	adapterVersion = "1"
+	toolSummary    = "Helm is the package manager for Kubernetes."
+	sourceKind     = "help"
+	envBinary      = "SPELL_HELM_BIN"
+	pinnedBinary   = `C:\Users\ndgam\AppData\Local\Temp\opencode\toolbin\helm\extract\windows-amd64\helm.exe`
+
+	captureTimeout = 30 * time.Second
+	captureWorkers = 6
+	// maxPathLen bounds discovery: root, top-level commands, and their direct
+	// subcommands.
+	maxPathLen = 2
+	// skipCommands are Cobra generated help commands that are not captured.
+	skipCommands = "help"
+)
+
+// Adapter implements spellbook.Adapter and spellbook.Refresher for Helm.
+type Adapter struct{}
+
+// New returns the Helm adapter.
+func New() spellbook.Adapter { return &Adapter{} }
+
+// ID returns the stable tool identifier.
+func (a *Adapter) ID() string { return ToolID }
+
+// metaFile is the committed fixture metadata describing the captured source.
+type metaFile struct {
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Aliases        []string `json:"aliases,omitempty"`
+	Summary        string   `json:"summary"`
+	Version        string   `json:"version"`
+	VersionOutput  string   `json:"version_output"`
+	SourceKind     string   `json:"source_kind"`
+	SourceRef      string   `json:"source_ref"`
+	AdapterVersion string   `json:"adapter_version"`
+}
+
+// Index parses the committed fixtures and returns the Helm spellbook data.
+// It never executes the helm binary and never touches the network.
+func (a *Adapter) Index(ctx context.Context, fixtureDir string) (spellbook.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return spellbook.Result{}, err
+	}
+	meta, err := loadMeta(fixtureDir)
+	if err != nil {
+		return spellbook.Result{}, err
+	}
+	help, err := loadHelp(fixtureDir)
+	if err != nil {
+		return spellbook.Result{}, err
+	}
+	keys := make([]string, 0, len(help))
+	for key := range help {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	var entries []spellbook.Entry
+	for _, key := range keys {
+		if strings.HasPrefix(key, "#") {
+			continue
+		}
+		text := strings.TrimSpace(help[key])
+		if text == "" {
+			continue
+		}
+		entries = append(entries, buildEntry(parsePath(key), parseDoc(text)))
+	}
+	if len(entries) == 0 {
+		return spellbook.Result{}, errors.New("helm: fixtures contain no help entries")
+	}
+
+	tool := spellbook.ToolInfo{
+		ID:             meta.ID,
+		Name:           meta.Name,
+		Aliases:        meta.Aliases,
+		Summary:        meta.Summary,
+		Version:        meta.Version,
+		SourceKind:     meta.SourceKind,
+		SourceRef:      meta.SourceRef,
+		AdapterVersion: adapterVersion,
+	}
+	return spellbook.Result{Tool: tool, Entries: entries}, nil
+}
+
+// Refresh re-captures the Helm help fixtures from a local binary. The binary
+// path comes from SPELL_HELM_BIN, falling back to the pinned path. The help
+// tree is walked breadth first to the configured depth with a small worker
+// pool.
+func (a *Adapter) Refresh(ctx context.Context, fixtureDir string, logf func(format string, args ...any)) error {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	bin, err := resolveBinary()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+		return fmt.Errorf("helm: create fixture dir: %w", err)
+	}
+
+	logf("helm: reading version from %s", bin)
+	versionOut, err := runCapture(ctx, []string{bin, "version"}, captureTimeout)
+	if err != nil {
+		return fmt.Errorf("helm version: %w", err)
+	}
+	version := helmVersion(versionOut)
+	if version == "" {
+		return errors.New("helm version: could not parse version output")
+	}
+
+	logf("helm: capturing root help")
+	rootOut, err := runCapture(ctx, []string{bin, "--help"}, captureTimeout)
+	if err != nil {
+		return fmt.Errorf("helm --help: %w", err)
+	}
+	rootText := sanitizeHelp(rootOut)
+	if !strings.Contains(rootText, "Usage:") {
+		return errors.New("helm --help: output does not look like help text")
+	}
+	help := map[string]string{"": rootText}
+
+	level := [][]string{nil}
+	for depth := 0; len(level) > 0; depth++ {
+		logf("helm: capturing %d commands at depth %d", len(level), depth)
+		outputs, err := captureBatch(ctx, bin, level, logf)
+		if err != nil {
+			return err
+		}
+		var next [][]string
+		for i, path := range level {
+			if outputs[i] == "" {
+				continue
+			}
+			text := sanitizeHelp(outputs[i])
+			help[strings.Join(path, " ")] = text
+			if len(path) >= maxPathLen {
+				continue
+			}
+			for _, child := range parseDoc(text).commands {
+				if child.name == skipCommands {
+					continue
+				}
+				childPath := append(append([]string{}, path...), child.name)
+				key := strings.Join(childPath, " ")
+				if _, seen := help[key]; !seen {
+					next = append(next, childPath)
+				}
+			}
+		}
+		sort.Slice(next, func(i, j int) bool {
+			return strings.Join(next[i], " ") < strings.Join(next[j], " ")
+		})
+		level = next
+	}
+
+	meta := metaFile{
+		ID:             ToolID,
+		Name:           toolName,
+		Summary:        toolSummary,
+		Version:        version,
+		VersionOutput:  strings.TrimSpace(versionOut),
+		SourceKind:     sourceKind,
+		SourceRef:      fmt.Sprintf("helm --help and helm <command> --help output, Helm v%s", version),
+		AdapterVersion: adapterVersion,
+	}
+	if err := writeFixtures(fixtureDir, meta, help); err != nil {
+		return err
+	}
+	logf("helm: wrote %d help documents (version %s)", len(help), version)
+	return nil
+}
+
+// runCapture executes argv with the terminal neutral environment, a timeout,
+// and stdin closed, and returns sanitized output. It mirrors
+// helptext.RunCommand but shields ASCII symbol characters before the shared
+// sanitizer runs. Help commands that exit non-zero still return their
+// combined output because the text is usually the documented help.
+func runCapture(ctx context.Context, argv []string, timeout time.Duration) (string, error) {
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
+	cmd.Env = helptext.DefaultEnv()
+	cmd.Stdin = nil
+	out, err := cmd.Output()
+	if err == nil {
+		return sanitizeHelp(string(out)), nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return sanitizeHelp(string(out) + "\n" + string(exitErr.Stderr)), nil
+	}
+	if runCtx.Err() != nil {
+		return "", runCtx.Err()
+	}
+	return "", err
+}
+
+// resolveBinary returns the helm executable to capture from.
+func resolveBinary() (string, error) {
+	if p := strings.TrimSpace(os.Getenv(envBinary)); p != "" {
+		if _, err := os.Stat(p); err != nil {
+			return "", fmt.Errorf("%s=%s: %w", envBinary, p, err)
+		}
+		return p, nil
+	}
+	if _, err := os.Stat(pinnedBinary); err != nil {
+		return "", fmt.Errorf("helm binary not found: set %s or restore %s", envBinary, pinnedBinary)
+	}
+	return pinnedBinary, nil
+}
+
+// captureBatch captures help output for every path using a worker pool. A
+// failed or empty capture for one command is logged and skipped; the root
+// capture is handled separately and hard-fails.
+func captureBatch(ctx context.Context, bin string, paths [][]string, logf func(format string, args ...any)) ([]string, error) {
+	outputs := make([]string, len(paths))
+	errs := make([]error, len(paths))
+	sem := make(chan struct{}, captureWorkers)
+	var wg sync.WaitGroup
+	for i, path := range paths {
+		wg.Add(1)
+		go func(i int, path []string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			argv := append([]string{bin}, append(path, "--help")...)
+			text, err := runCapture(ctx, argv, captureTimeout)
+			switch {
+			case err != nil:
+				errs[i] = fmt.Errorf("%s: %w", strings.Join(path, " "), err)
+			case !strings.Contains(text, "Usage:"):
+				errs[i] = fmt.Errorf("%s: output does not look like help text", strings.Join(path, " "))
+			default:
+				outputs[i] = text
+			}
+		}(i, path)
+	}
+	wg.Wait()
+	skipped := 0
+	for i, err := range errs {
+		if err != nil {
+			skipped++
+			logf("helm: skipping %s: %v", strings.Join(paths[i], " "), err)
+		}
+	}
+	if skipped == len(paths) && len(paths) > 0 {
+		return nil, fmt.Errorf("helm: every help capture in the batch failed (first error: %v)", errs[0])
+	}
+	return outputs, nil
+}
+
+var helmVersionRe = regexp.MustCompile(`Version:"v([^"]+)"`)
+
+// helmVersion extracts the version from the `helm version` build info line.
+func helmVersion(text string) string {
+	if m := helmVersionRe.FindStringSubmatch(text); m != nil {
+		return m[1]
+	}
+	return helptext.VersionFromText(text)
+}
+
+// sanitizeHelp normalizes captured output with the shared helptext rules and
+// drops machine specific default paths such as user home directories so
+// committed fixtures stay portable and deterministic.
+func sanitizeHelp(text string) string {
+	return restoreSymbols(helptext.Sanitize(protectSymbols(text)))
+}
+
+// symbolProtect maps ASCII symbol runes that the shared sanitizer strips as
+// pictographs into the private use area so they survive sanitization. The
+// affected characters are dollar signs, arithmetic and comparison symbols,
+// backticks, and the pipe and tilde, all common in help text.
+var symbolProtect = map[rune]rune{
+	'$': '\uE024', '+': '\uE02B', '<': '\uE03C', '=': '\uE03D', '>': '\uE03E',
+	'^': '\uE05E', '`': '\uE060', '|': '\uE07C', '~': '\uE07E',
+}
+
+// symbolRestore is the inverse of symbolProtect.
+var symbolRestore = map[rune]rune{
+	'\uE024': '$', '\uE02B': '+', '\uE03C': '<', '\uE03D': '=', '\uE03E': '>',
+	'\uE05E': '^', '\uE060': '`', '\uE07C': '|', '\uE07E': '~',
+}
+
+// protectSymbols hides protected ASCII symbols from the sanitizer.
+func protectSymbols(s string) string {
+	return strings.Map(func(r rune) rune {
+		if sub, ok := symbolProtect[r]; ok {
+			return sub
+		}
+		return r
+	}, s)
+}
+
+// restoreSymbols brings protected ASCII symbols back after sanitization.
+func restoreSymbols(s string) string {
+	return strings.Map(func(r rune) rune {
+		if orig, ok := symbolRestore[r]; ok {
+			return orig
+		}
+		return r
+	}, s)
+}
+
+// loadMeta reads and validates the committed meta.json.
+func loadMeta(fixtureDir string) (metaFile, error) {
+	var meta metaFile
+	data, err := os.ReadFile(filepath.Join(fixtureDir, "meta.json"))
+	if err != nil {
+		return meta, fmt.Errorf("helm: read meta.json: %w", err)
+	}
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return meta, fmt.Errorf("helm: parse meta.json: %w", err)
+	}
+	if meta.ID != ToolID {
+		return meta, fmt.Errorf("helm: fixture metadata id %q, want %q", meta.ID, ToolID)
+	}
+	if meta.Name == "" || meta.Summary == "" {
+		return meta, errors.New("helm: fixture metadata missing name or summary")
+	}
+	return meta, nil
+}
+
+// loadHelp reads the committed help.json, which maps command paths to help
+// text. The empty key is the root command.
+func loadHelp(fixtureDir string) (map[string]string, error) {
+	data, err := os.ReadFile(filepath.Join(fixtureDir, "help.json"))
+	if err != nil {
+		return nil, fmt.Errorf("helm: read help.json: %w", err)
+	}
+	var help map[string]string
+	if err := json.Unmarshal(data, &help); err != nil {
+		return nil, fmt.Errorf("helm: parse help.json: %w", err)
+	}
+	if len(help) == 0 {
+		return nil, errors.New("helm: help.json is empty")
+	}
+	return help, nil
+}
+
+// writeFixtures atomically writes meta.json and help.json. JSON marshaling
+// sorts map keys, so help.json is deterministic for a given capture.
+func writeFixtures(fixtureDir string, meta metaFile, help map[string]string) error {
+	if err := writeJSONAtomic(filepath.Join(fixtureDir, "meta.json"), meta); err != nil {
+		return fmt.Errorf("helm: write meta.json: %w", err)
+	}
+	if err := writeJSONAtomic(filepath.Join(fixtureDir, "help.json"), help); err != nil {
+		return fmt.Errorf("helm: write help.json: %w", err)
+	}
+	return nil
+}
+
+// writeJSONAtomic writes pretty-printed JSON through a temporary file and a
+// rename so readers never see a partial fixture.
+func writeJSONAtomic(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	return nil
+}
+
+// parsePath converts a fixture key into a command path.
+func parsePath(key string) []string {
+	if key == "" {
+		return nil
+	}
+	return strings.Fields(key)
+}

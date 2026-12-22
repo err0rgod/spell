@@ -1,0 +1,10 @@
+{
+  "id": "rclone",
+  "name": "rclone",
+  "summary": "rclone is a command line tool for syncing files and directories between local storage and cloud providers.",
+  "version": "1.76.1",
+  "version_output": "rclone v1.76.1\n- os/version: Microsoft Windows 11 Home Single Language 26H2 26H2 (64 bit)\n- os/kernel: 10.0.26300.10251 (x86_64)\n- os/type: windows\n- os/arch: amd64\n- go/version: go1.27.5\n- go/linking: static\n- go/tags: cmount",
+  "source_kind": "help",
+  "source_ref": "rclone help, rclone \u003ccommand\u003e --help, rclone help flags, and rclone help backends output, rclone 1.76.1",
+  "adapter_version": "1"
+}

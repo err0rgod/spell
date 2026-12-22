@@ -1,0 +1,10 @@
+{
+  "tool": "netlify",
+  "name": "netlify",
+  "aliases": [
+    "ntl"
+  ],
+  "version": "27.33.0",
+  "source_kind": "help",
+  "source_ref": "netlify-cli@27.33.0 help output"
+}

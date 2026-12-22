@@ -1,0 +1,405 @@
+// Package terraform implements the spellbook adapter for HashiCorp Terraform.
+//
+// Fixtures hold sanitized help output for the root command and every
+// discovered subcommand, keyed by command path. Index parses the committed
+// fixtures offline and deterministically; Refresh re-captures them from a
+// local terraform binary.
+package terraform
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"spell/internal/helptext"
+	"spell/internal/spellbook"
+)
+
+const (
+	// ToolID is the stable spellbook identifier for Terraform.
+	ToolID = "terraform"
+
+	toolName       = "terraform"
+	adapterVersion = "1"
+	toolSummary    = "Terraform is a tool for building, changing, and versioning infrastructure safely and efficiently."
+	sourceKind     = "help"
+	envBinary      = "SPELL_TERRAFORM_BIN"
+	pinnedBinary   = `C:\Users\ndgam\AppData\Local\Temp\opencode\toolbin\terraform\terraform.exe`
+	captureTimeout = 30 * time.Second
+	captureWorkers = 6
+	maxSearchDepth = 6
+	maxExplanation = 2000
+)
+
+// Adapter implements spellbook.Adapter and spellbook.Refresher for Terraform.
+type Adapter struct{}
+
+// New returns the Terraform adapter.
+func New() spellbook.Adapter { return &Adapter{} }
+
+// ID returns the stable tool identifier.
+func (a *Adapter) ID() string { return ToolID }
+
+// metaFile is the committed fixture metadata describing the captured source.
+type metaFile struct {
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Aliases        []string `json:"aliases,omitempty"`
+	Summary        string   `json:"summary"`
+	Version        string   `json:"version"`
+	VersionOutput  string   `json:"version_output"`
+	SourceKind     string   `json:"source_kind"`
+	SourceRef      string   `json:"source_ref"`
+	AdapterVersion string   `json:"adapter_version"`
+}
+
+// Index parses the committed fixtures and returns the Terraform spellbook
+// data. It never executes the terraform binary and never touches the network.
+func (a *Adapter) Index(ctx context.Context, fixtureDir string) (spellbook.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return spellbook.Result{}, err
+	}
+	meta, err := loadMeta(fixtureDir)
+	if err != nil {
+		return spellbook.Result{}, err
+	}
+	help, err := loadHelp(fixtureDir)
+	if err != nil {
+		return spellbook.Result{}, err
+	}
+	keys := make([]string, 0, len(help))
+	for key := range help {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	var entries []spellbook.Entry
+	for _, key := range keys {
+		if strings.HasPrefix(key, "#") {
+			continue
+		}
+		text := strings.TrimSpace(help[key])
+		if text == "" {
+			continue
+		}
+		entries = append(entries, buildEntry(parsePath(key), text))
+	}
+	if len(entries) == 0 {
+		return spellbook.Result{}, errors.New("terraform: fixtures contain no help entries")
+	}
+
+	tool := spellbook.ToolInfo{
+		ID:             meta.ID,
+		Name:           meta.Name,
+		Aliases:        meta.Aliases,
+		Summary:        meta.Summary,
+		Version:        meta.Version,
+		SourceKind:     meta.SourceKind,
+		SourceRef:      meta.SourceRef,
+		AdapterVersion: adapterVersion,
+	}
+	return spellbook.Result{Tool: tool, Entries: entries}, nil
+}
+
+// Refresh re-captures the Terraform help fixtures from a local binary. The
+// binary path comes from SPELL_TERRAFORM_BIN, falling back to the pinned
+// path. Help pages are captured breadth first, following Subcommands
+// sections recursively, with a small worker pool.
+func (a *Adapter) Refresh(ctx context.Context, fixtureDir string, logf func(format string, args ...any)) error {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	bin, err := resolveBinary()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+		return fmt.Errorf("terraform: create fixture dir: %w", err)
+	}
+
+	logf("terraform: reading version from %s", bin)
+	versionOut, err := runCapture(ctx, []string{bin, "version"}, captureTimeout)
+	if err != nil {
+		return fmt.Errorf("terraform version: %w", err)
+	}
+	version := terraformVersion(versionOut)
+	if version == "" {
+		return errors.New("terraform version: could not parse version output")
+	}
+
+	logf("terraform: capturing root help")
+	rootOut, err := runCapture(ctx, []string{bin, "-help"}, captureTimeout)
+	if err != nil {
+		return fmt.Errorf("terraform -help: %w", err)
+	}
+	help := map[string]string{"": sanitizeHelp(rootOut)}
+
+	visited := map[string]bool{"": true}
+	level := [][]string{nil}
+	for depth := 0; depth < maxSearchDepth && len(level) > 0; depth++ {
+		logf("terraform: capturing %d commands at depth %d", len(level), depth)
+		outputs, err := captureBatch(ctx, bin, level, logf)
+		if err != nil {
+			return err
+		}
+		var next [][]string
+		for i, path := range level {
+			if outputs[i] == "" {
+				continue
+			}
+			text := sanitizeHelp(outputs[i])
+			help[strings.Join(path, " ")] = text
+			for _, child := range parseHelp(text).children {
+				childPath := append(append([]string{}, path...), child)
+				key := strings.Join(childPath, " ")
+				if !visited[key] {
+					visited[key] = true
+					next = append(next, childPath)
+				}
+			}
+		}
+		sort.Slice(next, func(i, j int) bool {
+			return strings.Join(next[i], " ") < strings.Join(next[j], " ")
+		})
+		level = next
+	}
+
+	meta := metaFile{
+		ID:             ToolID,
+		Name:           toolName,
+		Summary:        toolSummary,
+		Version:        version,
+		VersionOutput:  strings.TrimSpace(versionOut),
+		SourceKind:     sourceKind,
+		SourceRef:      fmt.Sprintf("terraform -help and terraform <command> -help output, Terraform %s", version),
+		AdapterVersion: adapterVersion,
+	}
+	if err := writeFixtures(fixtureDir, meta, help); err != nil {
+		return err
+	}
+	logf("terraform: wrote %d help documents (version %s)", len(help), version)
+	return nil
+}
+
+// runCapture executes argv with the terminal neutral environment, a timeout,
+// and stdin closed, and returns sanitized output. It mirrors
+// helptext.RunCommand but shields ASCII symbol characters before the shared
+// sanitizer runs. Help commands that exit non-zero still return their
+// combined output because the text is usually the documented help.
+func runCapture(ctx context.Context, argv []string, timeout time.Duration) (string, error) {
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
+	cmd.Env = helptext.DefaultEnv()
+	cmd.Stdin = nil
+	out, err := cmd.Output()
+	if err == nil {
+		return sanitizeHelp(string(out)), nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return sanitizeHelp(string(out) + "\n" + string(exitErr.Stderr)), nil
+	}
+	if runCtx.Err() != nil {
+		return "", runCtx.Err()
+	}
+	return "", err
+}
+
+// resolveBinary returns the terraform executable to capture from.
+func resolveBinary() (string, error) {
+	if p := strings.TrimSpace(os.Getenv(envBinary)); p != "" {
+		if _, err := os.Stat(p); err != nil {
+			return "", fmt.Errorf("%s=%s: %w", envBinary, p, err)
+		}
+		return p, nil
+	}
+	if _, err := os.Stat(pinnedBinary); err != nil {
+		return "", fmt.Errorf("terraform binary not found: set %s or restore %s", envBinary, pinnedBinary)
+	}
+	return pinnedBinary, nil
+}
+
+// captureBatch captures help output for every path using a worker pool. A
+// failed or empty capture for one command is logged and skipped; the root
+// capture is handled separately and hard-fails.
+func captureBatch(ctx context.Context, bin string, paths [][]string, logf func(format string, args ...any)) ([]string, error) {
+	outputs := make([]string, len(paths))
+	errs := make([]error, len(paths))
+	sem := make(chan struct{}, captureWorkers)
+	var wg sync.WaitGroup
+	for i, path := range paths {
+		wg.Add(1)
+		go func(i int, path []string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			argv := append([]string{bin}, append(path, "-help")...)
+			text, err := runCapture(ctx, argv, captureTimeout)
+			switch {
+			case err != nil:
+				errs[i] = fmt.Errorf("%s: %w", strings.Join(path, " "), err)
+			case !strings.Contains(text, "Usage:"):
+				errs[i] = fmt.Errorf("%s: output does not look like help text", strings.Join(path, " "))
+			default:
+				outputs[i] = text
+			}
+		}(i, path)
+	}
+	wg.Wait()
+	skipped := 0
+	for i, err := range errs {
+		if err != nil {
+			skipped++
+			logf("terraform: skipping %s: %v", strings.Join(paths[i], " "), err)
+		}
+	}
+	if skipped == len(paths) && len(paths) > 0 {
+		return nil, fmt.Errorf("terraform: every help capture at depth failed (first error: %v)", errs[0])
+	}
+	return outputs, nil
+}
+
+// symbolProtect maps ASCII symbol runes that the shared sanitizer strips as
+// pictographs into the private use area so they survive sanitization. The
+// affected characters are dollar signs, arithmetic and comparison symbols,
+// backticks, and the pipe and tilde, all common in help text.
+var symbolProtect = map[rune]rune{
+	'$': '\uE024', '+': '\uE02B', '<': '\uE03C', '=': '\uE03D', '>': '\uE03E',
+	'^': '\uE05E', '`': '\uE060', '|': '\uE07C', '~': '\uE07E',
+}
+
+// symbolRestore is the inverse of symbolProtect.
+var symbolRestore = map[rune]rune{
+	'\uE024': '$', '\uE02B': '+', '\uE03C': '<', '\uE03D': '=', '\uE03E': '>',
+	'\uE05E': '^', '\uE060': '`', '\uE07C': '|', '\uE07E': '~',
+}
+
+// protectSymbols hides protected ASCII symbols from the sanitizer.
+func protectSymbols(s string) string {
+	return strings.Map(func(r rune) rune {
+		if sub, ok := symbolProtect[r]; ok {
+			return sub
+		}
+		return r
+	}, s)
+}
+
+// restoreSymbols brings protected ASCII symbols back after sanitization.
+func restoreSymbols(s string) string {
+	return strings.Map(func(r rune) rune {
+		if orig, ok := symbolRestore[r]; ok {
+			return orig
+		}
+		return r
+	}, s)
+}
+
+var terraformVersionRe = regexp.MustCompile(`(?m)^Terraform v(\S+)`)
+
+// sanitizeHelp normalizes captured output with the shared helptext rules
+// (ANSI stripping, ASCII punctuation, wrapped line cleanup) while keeping
+// ASCII symbol characters intact.
+func sanitizeHelp(text string) string {
+	return restoreSymbols(helptext.Sanitize(protectSymbols(text)))
+}
+
+// terraformVersion extracts the semantic version from `terraform version`.
+func terraformVersion(text string) string {
+	if m := terraformVersionRe.FindStringSubmatch(text); m != nil {
+		return m[1]
+	}
+	return helptext.VersionFromText(text)
+}
+
+// loadMeta reads and validates the committed meta.json.
+func loadMeta(fixtureDir string) (metaFile, error) {
+	var meta metaFile
+	data, err := os.ReadFile(filepath.Join(fixtureDir, "meta.json"))
+	if err != nil {
+		return meta, fmt.Errorf("terraform: read meta.json: %w", err)
+	}
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return meta, fmt.Errorf("terraform: parse meta.json: %w", err)
+	}
+	if meta.ID != ToolID {
+		return meta, fmt.Errorf("terraform: fixture metadata id %q, want %q", meta.ID, ToolID)
+	}
+	if meta.Name == "" || meta.Summary == "" {
+		return meta, errors.New("terraform: fixture metadata missing name or summary")
+	}
+	return meta, nil
+}
+
+// loadHelp reads the committed help.json, which maps command paths to help
+// text. The empty key is the root command.
+func loadHelp(fixtureDir string) (map[string]string, error) {
+	data, err := os.ReadFile(filepath.Join(fixtureDir, "help.json"))
+	if err != nil {
+		return nil, fmt.Errorf("terraform: read help.json: %w", err)
+	}
+	var help map[string]string
+	if err := json.Unmarshal(data, &help); err != nil {
+		return nil, fmt.Errorf("terraform: parse help.json: %w", err)
+	}
+	if len(help) == 0 {
+		return nil, errors.New("terraform: help.json is empty")
+	}
+	return help, nil
+}
+
+// writeFixtures atomically writes meta.json and help.json. JSON marshaling
+// sorts map keys, so help.json is deterministic for a given capture.
+func writeFixtures(fixtureDir string, meta metaFile, help map[string]string) error {
+	if err := writeJSONAtomic(filepath.Join(fixtureDir, "meta.json"), meta); err != nil {
+		return fmt.Errorf("terraform: write meta.json: %w", err)
+	}
+	if err := writeJSONAtomic(filepath.Join(fixtureDir, "help.json"), help); err != nil {
+		return fmt.Errorf("terraform: write help.json: %w", err)
+	}
+	return nil
+}
+
+// writeJSONAtomic writes pretty-printed JSON through a temporary file and a
+// rename so readers never see a partial fixture.
+func writeJSONAtomic(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	return nil
+}
+
+// parsePath converts a fixture key into a command path.
+func parsePath(key string) []string {
+	if key == "" {
+		return nil
+	}
+	return strings.Fields(key)
+}

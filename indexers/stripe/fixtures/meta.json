@@ -1,0 +1,10 @@
+{
+  "id": "stripe",
+  "name": "stripe",
+  "summary": "stripe is the official command line tool to interact with Stripe, including webhook listening and API resource requests.",
+  "version": "1.57.0",
+  "version_output": "stripe version 1.57.0",
+  "source_kind": "help",
+  "source_ref": "stripe --help, stripe \u003ccommand\u003e --help, and stripe --map=paths output, Stripe CLI 1.57.0",
+  "adapter_version": "1"
+}

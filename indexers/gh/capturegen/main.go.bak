@@ -1,0 +1,37 @@
+﻿package main
+
+import (
+	"fmt"
+	"os"
+	"encoding/json"
+	"strings"
+	"unicode"
+)
+
+func main() {
+	fmt.Println("IsSymbol checks:")
+	for _, r := range []rune{'$', '=', '<', '>', '`', '|', '~', '^', '+', '*', '-', '#', '/', '.', ',', ':', '(', ')'} {
+		fmt.Printf("  %q IsSymbol=%v\n", string(r), unicode.IsSymbol(r))
+	}
+	data, err := os.ReadFile(`D:\spell\indexers\docker\fixtures\help.json`)
+	if err != nil {
+		fmt.Println("read err:", err)
+		return
+	}
+	var m map[string]string
+	if err := json.Unmarshal(data, &m); err == nil {
+		if t, ok := m["swarm init"]; ok {
+			fmt.Println("---- swarm init head ----")
+			end := len(t)
+			if end > 600 { end = 600 }
+			fmt.Println(t[:end])
+		}
+		keys := []string{}
+		for k := range m {
+			if strings.HasPrefix(k, "swarm init") {
+				keys = append(keys, k)
+			}
+		}
+		fmt.Println("swarm init keys:", keys)
+	}
+}
