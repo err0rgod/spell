@@ -25,6 +25,15 @@ var Manifest []byte
 // tools are installed on demand with "spell add".
 var Bootstrap = map[string][]byte{}
 
+// PackPublicKey is the optional embedded Ed25519 public key used to verify
+// packs.json.sig when installing packs. It is empty by default, which leaves
+// installs on sha256 checks only. Set it at build time with
+//
+//	-ldflags "-X spell/spellbookdata.PackPublicKey=<base64 or hex public key>"
+//
+// or override it at runtime with SPELL_PACK_PUBLIC_KEY.
+var PackPublicKey = ""
+
 func init() {
 	if raw, err := content.ReadFile("packs.json"); err == nil {
 		Manifest = raw

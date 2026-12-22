@@ -85,6 +85,18 @@ jobs:
         run: |
           cd dist
           sha256sum * > SHA256SUMS.txt
+      - name: Sign pack manifest (optional)
+        env:
+          SPELL_PACK_SIGNING_KEY: ${{ secrets.SPELL_PACK_SIGNING_KEY }}
+        run: |
+          # Never upload a stale signature from the workspace.
+          rm -f spellbookdata/packs.json.sig
+          if [ -z "${SPELL_PACK_SIGNING_KEY:-}" ]; then
+            echo "SPELL_PACK_SIGNING_KEY secret is not set; skipping packs.json.sig"
+            exit 0
+          fi
+          go run ./tools/signpacks spellbookdata/packs.json
+          test -s spellbookdata/packs.json.sig
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,6 +117,10 @@ jobs:
             spellbookdata/packs/*.db.gz
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             spellbookdata/packs.json
+          if [ -f spellbookdata/packs.json.sig ]; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+              spellbookdata/packs.json.sig
+          fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             scripts/install.sh scripts/install.ps1
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
