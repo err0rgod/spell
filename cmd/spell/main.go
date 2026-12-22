@@ -106,6 +106,7 @@ type cliConfig struct {
 	jsonOut          bool
 	addr             string
 	showVersion      bool
+	helpFlag         bool
 	helpRequested    bool
 	rest             []string
 }
@@ -116,28 +117,60 @@ var flagArity = map[string]bool{
 	"yes": true, "allow-destructive": true,
 	"t": false, "tool": false, "n": false, "limit": false,
 	"json": true, "addr": false, "version": true,
+	"h": true, "help": true,
 }
 
-// splitFlags separates flag tokens from positional tokens. Go's flag package
-// stops at the first positional, so Spell accepts interspersed flags by
-// scanning tokens itself: each non-boolean flag consumes one following value
-// unless the value is attached with "=".
-func splitFlags(args []string) (flags []string, positionals []string) {
+// reservedWords are spell's own subcommands; flags after them are spell flags.
+var reservedWords = map[string]bool{
+	"web": true, "cast": true, "help": true, "version": true,
+}
+
+// splitFlags separates spell flag tokens from positional tokens. Go's flag
+// package stops at the first positional, so Spell scans tokens itself:
+//
+//   - flags before any positional are always spell flags
+//   - after a reserved word (web, cast, help, version) spell flags continue
+//   - after a known tool token everything is passed through verbatim so
+//     `spell git commit --amend` reaches the tool parser
+//   - after a quoted multi-word query spell flags continue, so
+//     `spell "undo last commit" -n 3` works
+//
+// Non-boolean flags consume one following value unless attached with "=".
+// Unknown spell flags are dropped in tolerant mode and reported in strict
+// mode; they never reach the flag set.
+func splitFlags(args []string, knownTools map[string]bool, strict bool) (flags []string, positionals []string, err error) {
+	passthrough := false
 	i := 0
 	for i < len(args) {
 		tok := args[i]
-		if tok == "--" {
+		if tok == "--" && !passthrough {
 			positionals = append(positionals, args[i+1:]...)
 			break
 		}
-		if !strings.HasPrefix(tok, "-") || tok == "-" {
+		if passthrough || !strings.HasPrefix(tok, "-") || tok == "-" {
+			if !passthrough {
+				switch {
+				case reservedWords[tok]:
+					// Stay in flag mode for spell's own subcommands.
+				case knownTools[strings.ToLower(tok)]:
+					passthrough = true
+				}
+			}
 			positionals = append(positionals, tok)
 			i++
 			continue
 		}
 		name := strings.TrimLeft(tok, "-")
 		if eq := strings.IndexByte(name, '='); eq >= 0 {
-			flags = append(flags, tok)
+			name = name[:eq]
+		}
+		if _, known := flagArity[name]; !known {
+			if strict {
+				return nil, nil, fmt.Errorf("invalid flag %s", tok)
+			}
+			// Tolerant mode drops unknown flags; a separate value token
+			// would be misread as positional, but tolerant mode only runs
+			// before the tool list is loaded and only for -h/--version.
 			i++
 			continue
 		}
@@ -147,18 +180,16 @@ func splitFlags(args []string) (flags []string, positionals []string) {
 		if arity, known := flagArity[name]; !known || !arity {
 			takesValue = true
 		}
-		if takesValue && i < len(args) {
+		if takesValue && !strings.Contains(tok, "=") && i < len(args) {
 			flags = append(flags, args[i])
 			i++
 		}
 	}
-	return flags, positionals
+	return flags, positionals, nil
 }
 
-func parseArgs(args []string) (*cliConfig, error) {
-	cfg := &cliConfig{}
-	fs := flag.NewFlagSet("spell", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
+// addFlagVars registers every spell flag on the flag set.
+func addFlagVars(fs *flag.FlagSet, cfg *cliConfig) {
 	fs.BoolVar(&cfg.cast, "a", false, "alias for cast")
 	fs.BoolVar(&cfg.cast, "cast", false, "alias for cast")
 	fs.BoolVar(&cfg.run, "r", false, "run proposed commands after confirmation")
@@ -172,16 +203,34 @@ func parseArgs(args []string) (*cliConfig, error) {
 	fs.BoolVar(&cfg.jsonOut, "json", false, "print search results as JSON")
 	fs.StringVar(&cfg.addr, "addr", "127.0.0.1:7777", "listen address for spell web")
 	fs.BoolVar(&cfg.showVersion, "version", false, "print version")
-	flagArgs, positionals := splitFlags(args)
+	fs.BoolVar(&cfg.helpFlag, "h", false, "print help")
+	fs.BoolVar(&cfg.helpFlag, "help", false, "print help")
+}
+
+// parseArgsStage splits and parses args in one pass. When knownTools is nil
+// the pass is tolerant of unknown flags because tool-aware passthrough has
+// not been applied yet; strict mode rejects unknown spell flags.
+func parseArgsStage(args []string, knownTools map[string]bool, strict bool) (*cliConfig, error) {
+	cfg := &cliConfig{}
+	fs := flag.NewFlagSet("spell", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	addFlagVars(fs, cfg)
+	flagArgs, positionals, err := splitFlags(args, knownTools, strict)
+	if err != nil {
+		return nil, err
+	}
 	if err := fs.Parse(flagArgs); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			cfg.helpRequested = true
-			return cfg, nil
-		}
 		return nil, fmt.Errorf("invalid flags: %w", err)
 	}
+	cfg.helpRequested = cfg.helpFlag
 	cfg.rest = append(fs.Args(), positionals...)
 	return cfg, nil
+}
+
+// parseArgs is the tool-unaware first pass used to detect -h and --version
+// before the spellbook is opened.
+func parseArgs(args []string) (*cliConfig, error) {
+	return parseArgsStage(args, nil, false)
 }
 
 func run(args []string) error {
@@ -211,6 +260,21 @@ func run(args []string) error {
 	}
 	defer store.Close()
 
+	// Second pass with the tool list so flags after a tool name are passed
+	// through to the tool instead of being parsed as spell flags.
+	known, err := knownToolSet(ctx, store)
+	if err != nil {
+		return fmt.Errorf("load tools: %w", err)
+	}
+	cfg, err = parseArgsStage(args, known, true)
+	if err != nil {
+		return &exitCoder{err: err, code: 2}
+	}
+	if cfg.helpRequested {
+		fmt.Print(usageLines)
+		return nil
+	}
+
 	rest := cfg.rest
 	switch {
 	case cfg.cast:
@@ -219,11 +283,35 @@ func run(args []string) error {
 		return runWeb(ctx, store, cfg.addr)
 	case len(rest) == 0:
 		return tui.Run(ctx, tui.Options{Store: store})
-	case len(rest) == 1 && rest[0] == "cast":
+	case len(rest) == 1 && (rest[0] == "cast" || rest[0] == "help"):
+		if rest[0] == "help" {
+			fmt.Print(usageLines)
+			return nil
+		}
 		return runCast(ctx, store, nil, cfg)
 	default:
 		return runLookup(ctx, store, rest, cfg)
 	}
+}
+
+// knownToolSet builds the set of tool names, ids, and aliases for the
+// tool-aware argument splitter.
+func knownToolSet(ctx context.Context, store *spellbook.Store) (map[string]bool, error) {
+	tools, err := store.Tools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]bool, len(tools)*3)
+	for _, t := range tools {
+		known[strings.ToLower(t.ID)] = true
+		if t.Name != "" {
+			known[strings.ToLower(t.Name)] = true
+		}
+		for _, a := range t.Aliases {
+			known[strings.ToLower(a)] = true
+		}
+	}
+	return known, nil
 }
 
 func runWeb(ctx context.Context, store *spellbook.Store, addr string) error {

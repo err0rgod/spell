@@ -24,7 +24,7 @@ import (
 // unbounded fixture set.
 const (
 	maxDepth    = 4                // longest captured command path, in tokens
-	maxCommands = 400              // maximum captured help texts including the root
+	maxCommands = 800              // maximum captured help texts including the root
 	helpTimeout = 20 * time.Second // per help invocation
 	maxAttempts = 3                // attempts per help invocation
 	poolSize    = 6                // concurrent help invocations

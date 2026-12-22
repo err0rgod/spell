@@ -9,5 +9,5 @@
   "source_kind": "help",
   "source_ref": "cf --help captured from the local cf 1.0.0-rc.7 install",
   "adapter_version": "1",
-  "command_count": 400
+  "command_count": 800
 }
