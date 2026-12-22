@@ -262,7 +262,16 @@ func run(args []string) error {
 
 	// Help and version are only intercepted before any positional token, so
 	// `spell git commit --help` and `spell git -h` still pass through to the
-	// command lookup below instead of printing Spell's own usage.
+	// command lookup below instead of printing Spell's own usage. A bare
+	// `spell version` or `spell help` is always Spell's own subcommand.
+	if len(args) == 1 && args[0] == "version" {
+		fmt.Println("spell " + version)
+		return nil
+	}
+	if len(args) == 1 && args[0] == "help" {
+		fmt.Print(usageLines)
+		return nil
+	}
 	if len(args) == 0 || !hasPositionalBeforeFlag(args, "h", "help") {
 		if cfg.helpRequested || len(args) == 0 {
 			fmt.Print(usageLines)
@@ -270,7 +279,7 @@ func run(args []string) error {
 		}
 	}
 	if !hasPositionalBeforeFlag(args, "version") {
-		if cfg.showVersion || (len(args) == 1 && args[0] == "version") {
+		if cfg.showVersion {
 			fmt.Println("spell " + version)
 			return nil
 		}
