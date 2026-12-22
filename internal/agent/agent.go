@@ -1,7 +1,8 @@
 // Package agent implements Spell's grounded cast agent. It retrieves relevant
-// spellbook entries with deterministic search, asks an OpenAI-compatible model
-// to choose among them, and validates every proposed command against the
-// retrieved entries before returning it. It never executes commands itself.
+// spellbook entries with deterministic search, asks a pluggable Completer
+// (direct OpenAI-compatible provider or a server-hosted cast proxy) to choose
+// among them, and validates every proposed command against the retrieved
+// entries before returning it. It never executes commands itself.
 package agent
 
 import (
@@ -42,7 +43,9 @@ type Result struct {
 type Agent struct {
 	Store  spellbook.Catalog
 	Search *search.Engine
-	Client *Client
+	// Client is the LLM backend. *Client (direct provider access) satisfies
+	// Completer, as can a server-hosted cast proxy client.
+	Client Completer
 
 	// MaxEntries bounds how many retrieved entries are sent to the model.
 	// Values below one default to 20.
@@ -55,8 +58,9 @@ type Agent struct {
 	MaxSteps int
 }
 
-// New creates an agent backed by store and client.
-func New(store spellbook.Catalog, client *Client) *Agent {
+// New creates an agent backed by store and client. A nil client leaves the
+// agent unconfigured; Propose then returns an error before any lookup.
+func New(store spellbook.Catalog, client Completer) *Agent {
 	return &Agent{
 		Store:         store,
 		Search:        search.NewFor(store),
@@ -148,7 +152,9 @@ func (a *Agent) Propose(ctx context.Context, goal string) (Result, error) {
 	if err != nil {
 		return res, fmt.Errorf("cast: %w", err)
 	}
-	res.Model = a.Client.provider.Model
+	if namer, ok := a.Client.(ModelNamer); ok {
+		res.Model = namer.ModelName()
+	}
 	parsed, err := parseCastResponse(content)
 	if err != nil {
 		return res, fmt.Errorf("cast: model response rejected: %w", err)

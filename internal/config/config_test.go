@@ -136,3 +136,160 @@ func TestInvalidTimeoutEnv(t *testing.T) {
 		t.Fatal("expected timeout parse error")
 	}
 }
+
+func clearCastEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{"SPELL_CAST_MODE", "SPELL_CAST_SERVER_URL", "SPELL_CAST_TOKEN", "SPELL_LLM_API_KEY", "SPELL_LLM_BASE_URL", "SPELL_LLM_MODEL", "SPELL_LLM_TIMEOUT_SECONDS", "TOKENHARBOR_API_KEY"} {
+		t.Setenv(key, "")
+		os.Unsetenv(key)
+	}
+}
+
+func TestLoadModeDefaultsToDirect(t *testing.T) {
+	t.Setenv("SPELL_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	clearCastEnv(t)
+
+	p, _, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if p.Mode != ModeDirect || p.ResolvedMode() != ModeDirect {
+		t.Fatalf("expected default mode %q, got %q", ModeDirect, p.Mode)
+	}
+	if p.ServerURL != "" || p.ServerToken != "" {
+		t.Fatalf("expected empty server settings, got %+v", p)
+	}
+	// A struct literal without Mode must also behave as direct mode.
+	legacy := Provider{APIKey: "k", BaseURL: "https://ok.test", Model: "m", TimeoutSec: 10}
+	if legacy.ResolvedMode() != ModeDirect {
+		t.Fatalf("empty mode should resolve to direct")
+	}
+	if err := legacy.Validate(""); err != nil {
+		t.Fatalf("legacy direct provider should validate: %v", err)
+	}
+}
+
+func TestLoadModeFromFileAndEnvOverride(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	content := `{
+	  "provider": {
+	    "mode": "server",
+	    "server_url": "https://cast.example.test/",
+	    "server_token": "file-token"
+	  }
+	}`
+	if err := os.WriteFile(cfgPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SPELL_CONFIG", cfgPath)
+	clearCastEnv(t)
+
+	p, _, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if p.Mode != ModeServer {
+		t.Fatalf("expected server mode, got %q", p.Mode)
+	}
+	if p.ServerURL != "https://cast.example.test" {
+		t.Fatalf("server url not normalized: %q", p.ServerURL)
+	}
+	if p.ServerToken != "file-token" {
+		t.Fatalf("server token not loaded: %q", p.ServerToken)
+	}
+	if err := p.Validate("x"); err != nil {
+		t.Fatalf("server mode should validate without an API key: %v", err)
+	}
+
+	// Environment overrides file values.
+	t.Setenv("SPELL_CAST_MODE", "direct")
+	t.Setenv("SPELL_CAST_SERVER_URL", "http://localhost:8080/")
+	t.Setenv("SPELL_CAST_TOKEN", "env-token")
+	t.Setenv("SPELL_LLM_API_KEY", "sk-env")
+	p, _, err = Load()
+	if err != nil {
+		t.Fatalf("Load with env overrides: %v", err)
+	}
+	if p.Mode != ModeDirect || p.APIKey != "sk-env" {
+		t.Fatalf("env mode override not applied: %+v", p)
+	}
+	if p.ServerURL != "http://localhost:8080" || p.ServerToken != "env-token" {
+		t.Fatalf("env server settings not applied: %+v", p)
+	}
+	if err := p.Validate("x"); err != nil {
+		t.Fatalf("direct mode with env key should validate: %v", err)
+	}
+
+	// Mode can be selected purely from the environment.
+	clearCastEnv(t)
+	t.Setenv("SPELL_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	t.Setenv("SPELL_CAST_MODE", "server")
+	t.Setenv("SPELL_CAST_SERVER_URL", "https://cast.example.test")
+	p, _, err = Load()
+	if err != nil {
+		t.Fatalf("Load server mode from env: %v", err)
+	}
+	if p.Mode != ModeServer || p.APIKey != "" {
+		t.Fatalf("unexpected env server provider: %+v", p)
+	}
+	if err := p.Validate("x"); err != nil {
+		t.Fatalf("server mode from env should validate without a key: %v", err)
+	}
+}
+
+func TestValidateModes(t *testing.T) {
+	t.Run("direct missing key", func(t *testing.T) {
+		p := Provider{Mode: ModeDirect, BaseURL: "https://ok.test", Model: "m", TimeoutSec: 10}
+		err := p.Validate("cfg.json")
+		var missing *MissingKeyError
+		if !errors.As(err, &missing) {
+			t.Fatalf("expected MissingKeyError, got %v", err)
+		}
+	})
+	t.Run("direct empty mode behaves as direct", func(t *testing.T) {
+		p := Provider{BaseURL: "https://ok.test", Model: "m", TimeoutSec: 10}
+		var missing *MissingKeyError
+		if !errors.As(p.Validate(""), &missing) {
+			t.Fatalf("expected MissingKeyError, got %v", p.Validate(""))
+		}
+	})
+	t.Run("server missing URL", func(t *testing.T) {
+		p := Provider{Mode: ModeServer, TimeoutSec: 10}
+		if err := p.Validate(""); err == nil || !strings.Contains(err.Error(), "server_url") {
+			t.Fatalf("expected server_url error, got %v", err)
+		}
+	})
+	t.Run("server invalid URL", func(t *testing.T) {
+		for _, raw := range []string{"not a url", "ftp://cast.test", "https://", "/relative"} {
+			p := Provider{Mode: ModeServer, ServerURL: raw, TimeoutSec: 10}
+			if err := p.Validate(""); err == nil {
+				t.Fatalf("expected invalid server_url error for %q", raw)
+			}
+		}
+	})
+	t.Run("server valid without key", func(t *testing.T) {
+		p := Provider{Mode: ModeServer, ServerURL: "https://cast.example.test", TimeoutSec: 10}
+		if err := p.Validate(""); err != nil {
+			t.Fatalf("server mode should not require an API key: %v", err)
+		}
+	})
+	t.Run("server valid with http and token", func(t *testing.T) {
+		p := Provider{Mode: ModeServer, ServerURL: "http://127.0.0.1:9000", ServerToken: "tok", TimeoutSec: 10}
+		if err := p.Validate(""); err != nil {
+			t.Fatalf("server mode with local http url should validate: %v", err)
+		}
+	})
+	t.Run("unknown mode", func(t *testing.T) {
+		p := Provider{Mode: "proxy", APIKey: "k", BaseURL: "https://ok.test", Model: "m", TimeoutSec: 10}
+		if err := p.Validate(""); err == nil || !strings.Contains(err.Error(), "invalid cast mode") {
+			t.Fatalf("expected unknown mode error, got %v", err)
+		}
+	})
+	t.Run("mode is case insensitive", func(t *testing.T) {
+		p := Provider{Mode: " SERVER ", ServerURL: "https://cast.example.test", TimeoutSec: 10}
+		if err := p.Validate(""); err != nil {
+			t.Fatalf("mixed case server mode should validate: %v", err)
+		}
+	})
+}

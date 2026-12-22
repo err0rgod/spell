@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -310,6 +311,100 @@ func TestParseCastResponse(t *testing.T) {
 	if _, err := parseCastResponse("{not valid}"); err == nil {
 		t.Fatal("expected error for invalid JSON")
 	}
+}
+
+func TestProposeWithStubCompleter(t *testing.T) {
+	var (
+		calls  int
+		gotMsg []Message
+	)
+	stub := completerFunc(func(_ context.Context, messages []Message) (string, error) {
+		calls++
+		gotMsg = messages
+		return `{"steps":[{"argv":["git","status"],"explanation":"Show the working tree status."}],"note":""}`, nil
+	})
+	store := testbook.BuildStore(t)
+	ag := New(store, stub)
+	if _, ok := any(stub).(ModelNamer); ok {
+		t.Fatal("stub should not implement ModelNamer")
+	}
+	res, err := ag.Propose(context.Background(), "show git status")
+	if err != nil {
+		t.Fatalf("Propose: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("expected one completer call, got %d", calls)
+	}
+	if len(gotMsg) != 2 || gotMsg[0].Role != "system" || gotMsg[1].Role != "user" {
+		t.Fatalf("unexpected messages: %+v", gotMsg)
+	}
+	if !strings.Contains(gotMsg[1].Content, "Goal: show git status") {
+		t.Fatalf("prompt missing goal:\n%s", gotMsg[1].Content)
+	}
+	if len(res.Proposals) != 1 || strings.Join(res.Proposals[0].Argv, " ") != "git status" {
+		t.Fatalf("unexpected proposals: %+v", res.Proposals)
+	}
+	if res.Model != "" {
+		t.Fatalf("stub without ModelNamer should leave model empty, got %q", res.Model)
+	}
+}
+
+func TestProposeStubCompleterError(t *testing.T) {
+	stub := completerFunc(func(context.Context, []Message) (string, error) {
+		return "", errors.New("proxy unavailable")
+	})
+	ag := New(testbook.BuildStore(t), stub)
+	_, err := ag.Propose(context.Background(), "amend the last commit")
+	if err == nil || !strings.Contains(err.Error(), "proxy unavailable") {
+		t.Fatalf("expected wrapped completer error, got %v", err)
+	}
+}
+
+func TestProposeStubCompleterModelNamer(t *testing.T) {
+	stub := namedCompleter{
+		model: "proxy-model",
+		reply: `{"steps":[],"note":"nothing fits"}`,
+	}
+	ag := New(testbook.BuildStore(t), stub)
+	res, err := ag.Propose(context.Background(), "amend the last commit")
+	if err != nil {
+		t.Fatalf("Propose: %v", err)
+	}
+	if res.Model != "proxy-model" || res.Note != "nothing fits" {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+}
+
+func TestClientImplementsCompleterAndModelNamer(t *testing.T) {
+	var c *Client = NewClient(providerFor("https://ok.test", "k"))
+	var _ Completer = c
+	var _ ModelNamer = c
+	if c.ModelName() != "test-model" {
+		t.Fatalf("unexpected model name: %q", c.ModelName())
+	}
+	var nilClient *Client
+	if nilClient.ModelName() != "" {
+		t.Fatalf("nil client model name should be empty")
+	}
+}
+
+type completerFunc func(ctx context.Context, messages []Message) (string, error)
+
+func (f completerFunc) Complete(ctx context.Context, messages []Message) (string, error) {
+	return f(ctx, messages)
+}
+
+type namedCompleter struct {
+	model string
+	reply string
+}
+
+func (n namedCompleter) Complete(context.Context, []Message) (string, error) {
+	return n.reply, nil
+}
+
+func (n namedCompleter) ModelName() string {
+	return n.model
 }
 
 func TestToRunnerCommands(t *testing.T) {
