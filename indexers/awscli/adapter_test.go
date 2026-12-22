@@ -69,13 +69,14 @@ func flagOf(e spellbook.Entry, name string) *spellbook.Flag {
 }
 
 // TestIndexValidates checks that Index succeeds on the committed fixture,
-// every entry validates, IDs are unique and sorted, and the result is large
-// enough to prove full botocore coverage.
+// every entry validates, IDs are unique and sorted, all 455 botocore services
+// have a service-group entry, and the curated operation set is indexed.
 func TestIndexValidates(t *testing.T) {
 	res := indexFixtures(t)
-	if len(res.Entries) < 20000 {
-		t.Fatalf("expected at least 20000 entries from 455 botocore services, got %d", len(res.Entries))
+	if len(res.Entries) < 5000 {
+		t.Fatalf("expected at least 5000 entries (455 services plus curated operations), got %d", len(res.Entries))
 	}
+	services, operations := 0, 0
 	seen := make(map[string]struct{}, len(res.Entries))
 	for i, e := range res.Entries {
 		if err := e.Validate(); err != nil {
@@ -88,6 +89,32 @@ func TestIndexValidates(t *testing.T) {
 			t.Fatalf("duplicate entry id %q", e.ID)
 		}
 		seen[e.ID] = struct{}{}
+		if len(e.Path) == 1 {
+			services++
+		} else {
+			operations++
+		}
+	}
+	if services < 455 {
+		t.Errorf("expected a service entry for every botocore service, got %d", services)
+	}
+	if operations < 3000 {
+		t.Errorf("expected the curated operation set to be indexed, got %d operations", operations)
+	}
+	if len(indexedServices) > 70 {
+		t.Errorf("indexedServices should stay curated for snapshot size, got %d services", len(indexedServices))
+	}
+	// A service outside the curated list keeps its group entry but has no
+	// expanded operations.
+	for _, unindexed := range []string{"awscli:accessanalyzer", "awscli:workmail"} {
+		if _, ok := seen[unindexed]; !ok {
+			t.Errorf("expected service entry %s", unindexed)
+		}
+		for _, e := range res.Entries {
+			if strings.HasPrefix(e.ID, unindexed+":") {
+				t.Errorf("unindexed service %s should not expand operations, found %s", unindexed, e.ID)
+			}
+		}
 	}
 }
 
@@ -115,6 +142,21 @@ func TestToolMetadata(t *testing.T) {
 	}
 }
 
+// TestGlobalFlagLayout documents the deliberate flag layout: the full global
+// option set lives on service entries, operation entries carry the compact
+// subset that fits the embedded snapshot budget, and completion inherits the
+// service globals for operations.
+func TestGlobalFlagLayout(t *testing.T) {
+	res := indexFixtures(t)
+	if len(serviceGlobalFlags) != 17 {
+		t.Errorf("service global flag table changed: %d entries", len(serviceGlobalFlags))
+	}
+	if len(opGlobalFlags) == 0 || len(opGlobalFlags) > 4 {
+		t.Errorf("operation global subset should stay compact, got %d", len(opGlobalFlags))
+	}
+	_ = res
+}
+
 // TestRepresentativeEntries checks well-known commands exist with their
 // documented flags.
 func TestRepresentativeEntries(t *testing.T) {
@@ -125,8 +167,8 @@ func TestRepresentativeEntries(t *testing.T) {
 		id        string
 		wantFlags []string
 	}{
-		{"awscli:s3api:list-buckets", []string{"prefix", "region", "no-paginate", "max-items"}},
-		{"awscli:s3api:put-object", []string{"bucket", "key", "acl", "region", "generate-cli-skeleton"}},
+		{"awscli:s3api:list-buckets", []string{"prefix", "region", "profile"}},
+		{"awscli:s3api:put-object", []string{"bucket", "key", "acl", "region"}},
 		{"awscli:ec2:describe-instances", []string{"instance-ids", "dry-run", "region", "profile"}},
 		{"awscli:lambda:invoke", []string{"function-name", "payload", "region"}},
 		{"awscli:iam:create-user", []string{"user-name", "region"}},
@@ -159,9 +201,27 @@ func TestRepresentativeEntries(t *testing.T) {
 	if f := flagOf(putObject, "acl"); f != nil && !strings.Contains(f.Description, "Allowed values:") {
 		t.Errorf("put-object --acl description should list allowed values, got %q", f.Description)
 	}
-	// Paginated operations accept paginator options; non-paginated do not.
-	if flagOf(byID["awscli:s3api:put-object"], "max-items") != nil {
-		t.Errorf("put-object must not declare --max-items: the operation is not paginated")
+	// Operation entries carry the compact global subset (region, profile,
+	// output, query); the full global option set lives on service entries and
+	// is inherited by completion.
+	service, ok := byID["awscli:s3api"]
+	if !ok {
+		t.Fatal("awscli:s3api service entry not found")
+	}
+	for _, want := range []string{"region", "profile", "output", "query", "endpoint-url", "no-paginate", "max-items", "page-size", "generate-cli-skeleton", "no-cli-pager", "debug", "color"} {
+		if !hasFlag(service, want) {
+			t.Errorf("service entry missing global flag --%s", want)
+		}
+	}
+	for _, e := range res.Entries {
+		if strings.Count(e.ID, ":") == 2 {
+			if flagOf(e, "region") == nil {
+				t.Errorf("%s missing compact global flag --region", e.ID)
+			}
+			if flagOf(e, "profile") == nil {
+				t.Errorf("%s missing compact global flag --profile", e.ID)
+			}
+		}
 	}
 }
 

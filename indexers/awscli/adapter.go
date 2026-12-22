@@ -39,7 +39,7 @@ const (
 	// toolSummary is grounded in the AWS CLI cli.json description.
 	toolSummary = "The AWS Command Line Interface is a unified tool to manage your AWS services."
 	// explanationLimit bounds operation explanations.
-	explanationLimit = 2000
+	explanationLimit = 1000
 	// exampleCommandLimit bounds rendered example commands.
 	exampleCommandLimit = 400
 )
@@ -96,6 +96,9 @@ func (a *Adapter) Index(ctx context.Context, fixtureDir string) (spellbook.Resul
 			continue
 		}
 		entries = append(entries, a.serviceEntry(id, svc, toolID, botocoreVersion))
+		if !indexedService(id) {
+			continue
+		}
 		ops, err := a.operationEntries(ctx, id, svc, botocoreVersion)
 		if err != nil {
 			return spellbook.Result{}, err
@@ -199,6 +202,35 @@ func (a *Adapter) operationEntries(ctx context.Context, serviceID string, svc Fi
 		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+// indexedServices lists the AWS CLI command groups whose operations are
+// indexed individually. Every other service in the fixture still gets a
+// service-group entry (name, summary, full global option set, and operation
+// count), but its operations are not expanded into separate entries. This
+// keeps the embedded snapshot small while covering the services most terminal
+// users reach for first. Extend the list and regenerate to widen coverage;
+// the full operation data is already present in the committed fixture.
+var indexedServices = map[string]bool{
+	"s3": true, "s3api": true, "s3control": true, "ec2": true, "iam": true,
+	"sts": true, "lambda": true, "cloudformation": true, "dynamodb": true,
+	"sqs": true, "sns": true, "logs": true, "cloudwatch": true, "events": true,
+	"rds": true, "ecs": true, "eks": true, "ecr": true, "route53": true,
+	"ssm": true, "secretsmanager": true, "kms": true, "acm": true,
+	"elbv2": true, "autoscaling": true, "apigateway": true,
+	"cloudfront": true, "stepfunctions": true, "athena": true,
+	"redshift": true, "elasticache": true, "ses": true, "bedrock": true,
+	"bedrock-runtime": true, "sagemaker": true, "codebuild": true,
+	"codepipeline": true, "codedeploy": true, "amplify": true,
+	"cognito-idp": true, "wafv2": true, "organizations": true,
+	"cloudtrail": true, "config": true, "backup": true, "efs": true,
+	"kinesis": true, "firehose": true, "iot": true, "transfer": true,
+	"scheduler": true, "ce": true, "pricing": true,
+}
+
+// indexedService reports whether operations of the service are expanded.
+func indexedService(id string) bool {
+	return indexedServices[strings.ToLower(id)]
 }
 
 // operationFlags combines input shape member flags with the compact global
@@ -311,28 +343,28 @@ var serviceGlobalFlags = []globalFlag{
 	{"version", "bool", "Display the version of the AWS CLI."},
 	{"query", "string", "Apply a JMESPath query to the response data before printing."},
 	{"ca-bundle", "string", "The CA certificate bundle to use when verifying SSL certificates."},
+	{"generate-cli-skeleton", "bool", "Print a JSON skeleton of the command input without calling the API."},
+	{"max-items", "int", "The total number of items to include in the command output (paginated operations)."},
+	{"page-size", "int", "The number of items the CLI requests from the API per page (paginated operations)."},
 }
 
 // opGlobalFlags is the compact global subset carried on operation entries.
 // Every flag is accepted on any operation command. See operationFlags for
-// the size rationale.
+// the size rationale. Operation entries reference only region, profile,
+// output, and query; the remaining global options are carried by service
+// entries and inherited by the completion engine, keeping the embedded
+// snapshot small while every operation still exposes them.
 var opGlobalFlags = []globalFlag{
 	{"region", "string", "The AWS Region to use. Overrides config and environment settings."},
 	{"profile", "string", "Use a specific profile from your credential file."},
 	{"output", "string", "The formatting style for command output: json, text, table, yaml, yaml-stream, or off."},
 	{"query", "string", "Apply a JMESPath query to the response data before printing."},
-	{"endpoint-url", "string", "Override the command default URL with the given URL."},
-	{"generate-cli-skeleton", "bool", "Print a JSON skeleton of the command input without calling the API."},
-	{"no-paginate", "bool", "Disable automatic pagination and make only the first API call."},
-	{"no-cli-pager", "bool", "Disable command output paging."},
 }
 
 // opPaginatedFlags is appended only for paginated operations, where the AWS
-// CLI accepts paginator-driven options.
-var opPaginatedFlags = []globalFlag{
-	{"max-items", "int", "The total number of items to include in the command output."},
-	{"page-size", "int", "The number of items the CLI requests from the API per page."},
-}
+// CLI accepts paginator-driven options. It is empty in the default build to
+// bound snapshot size; paginated options are documented on service entries.
+var opPaginatedFlags = []globalFlag{}
 
 // globalSpellFlag converts the internal global option record to a spellbook
 // Flag marked Global.

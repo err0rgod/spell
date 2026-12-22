@@ -1,0 +1,4 @@
+# Capture artifacts that must never be committed.
+~/
+fixtures/*.tmp
+*.tmp
