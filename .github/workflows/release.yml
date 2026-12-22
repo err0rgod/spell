@@ -39,9 +39,11 @@ jobs:
           GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
         run: |
+          BIN=dist/spell
+          if [ "${{ matrix.os }}" = "windows" ]; then BIN=dist/spell.exe; fi
           CGO_ENABLED=0 go build -trimpath \
             -ldflags="-s -w -X main.version=${GITHUB_REF_NAME}" \
-            -o dist/spell ./cmd/spell
+            -o "$BIN" ./cmd/spell
       - name: Package (windows)
         if: matrix.os == 'windows'
         run: |
