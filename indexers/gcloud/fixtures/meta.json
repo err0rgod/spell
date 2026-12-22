@@ -1,0 +1,11 @@
+{
+  "id": "gcloud",
+  "name": "gcloud",
+  "summary": "Google Cloud SDK command-line tool for managing Google Cloud resources and developer workflow.",
+  "version": "docs-2026-12-22",
+  "source_kind": "docs",
+  "source_ref": "https://cloud.google.com/sdk/gcloud/reference/",
+  "snapshot_date": "2026-12-22",
+  "adapter_version": "1",
+  "notes": "Docs-snapshot adapter: the gcloud binary was not available, so fixtures capture the official command reference pages on cloud.google.com pinned by pages.go. Coverage: the root page, 23 major top-level groups, and 177 pinned deep pages (roughly 200 reference pages); the remaining top-level groups listed on the root page and uncaptured subcommands surface as summary-only entries from captured GROUPS and COMMANDS listings. Snapshot date 2026-12-22."
+}

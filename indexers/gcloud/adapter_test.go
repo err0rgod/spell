@@ -129,8 +129,8 @@ func TestIndex(t *testing.T) {
 	}
 
 	configSet := findEntry(t, res.Entries, "config set")
-	if _, ok := hasFlag(configSet, "assignment"); !ok {
-		t.Error("gcloud config set missing --assignment flag")
+	if _, ok := hasFlag(configSet, "installation"); !ok {
+		t.Error("gcloud config set missing --installation flag")
 	}
 
 	projDescribe := findEntry(t, res.Entries, "projects describe")
@@ -147,8 +147,8 @@ func TestIndex(t *testing.T) {
 
 	// Summary-only entries derived from captured group pages must exist for
 	// well-known commands whose leaf page was not captured.
-	if e := findEntry(t, res.Entries, "compute instances bulk-delete"); e.Summary == "" || len(e.Flags) != 0 {
-		t.Errorf("gcloud compute instances bulk-delete summary-only entry unexpected: summary %q flags %d", e.Summary, len(e.Flags))
+	if e := findEntry(t, res.Entries, "compute instances add-tags"); e.Summary == "" || len(e.Flags) != 0 {
+		t.Errorf("gcloud compute instances add-tags summary-only entry unexpected: summary %q flags %d", e.Summary, len(e.Flags))
 	}
 }
 

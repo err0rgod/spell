@@ -63,10 +63,10 @@ const refreshSummary = "Google Cloud SDK command-line tool for managing Google C
 //
 //  1. The root reference page is fetched; its GROUPS and COMMANDS sections
 //     discover the top-level command tree.
-//  2. Every discovered top-level page plus the pinned deep pages from
-//     pages.go are downloaded with bounded concurrency. HTML pages are
-//     cached in a temporary directory outside the repository so repeated
-//     refreshes are fast.
+//  2. The root page, the major top-level groups in majorGroups, and the
+//     pinned deep pages in pages.go are downloaded with bounded concurrency.
+//     HTML pages are cached in a temporary directory outside the repository
+//     so repeated refreshes are fast.
 //  3. Each page is reduced to cleaned plain text and written atomically as
 //     fixtures/help.json and fixtures/meta.json.
 //

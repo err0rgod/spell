@@ -113,16 +113,25 @@ func (a *Adapter) Index(ctx context.Context, fixtureDir string) (spellbook.Resul
 	for _, p := range paths {
 		res.Entries = append(res.Entries, buildEntry(p, docs[p], wideFlags, meta))
 	}
+	seenChild := make(map[string]bool)
+	pagePaths := make(map[string]bool, len(pages))
+	for p := range pages {
+		pagePaths[canonicalPath(p)] = true
+	}
 	for _, p := range paths {
 		parent := docs[p]
 		for _, child := range parent.Children {
-			childPath := child.name
-			if p != "" {
-				childPath = p + " " + child.name
+			childPath := canonicalPath(child.name)
+			if parentPath := canonicalPath(p); parentPath != "" {
+				childPath = parentPath + " " + childPath
 			}
-			if _, ok := pages[childPath]; ok {
+			if pagePaths[childPath] {
 				continue
 			}
+			if seenChild[childPath] {
+				continue
+			}
+			seenChild[childPath] = true
 			res.Entries = append(res.Entries, buildChildEntry(childPath, child, meta))
 		}
 	}
@@ -159,12 +168,32 @@ func readHelp(fixtureDir string) (map[string]string, error) {
 	return pages, nil
 }
 
-// pathTokens splits a fixture key into entry path tokens.
+// pathTokens splits a fixture key into entry path tokens. Fixture keys are
+// slash-separated reference paths such as "compute/instances/list"; a space
+// is also accepted as a separator so child paths assembled from captured
+// group listings normalize the same way.
 func pathTokens(path string) []string {
 	if path == "" {
 		return nil
 	}
-	return strings.Fields(path)
+	var out []string
+	for _, tok := range strings.Fields(path) {
+		for _, part := range strings.Split(tok, "/") {
+			if part != "" {
+				out = append(out, part)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// canonicalPath converts a fixture key or assembled child path into the
+// space-separated form used by docsDoc children and page lookups.
+func canonicalPath(path string) string {
+	return strings.Join(pathTokens(path), " ")
 }
 
 // buildWideFlags derives the global flag set applied to every entry from the

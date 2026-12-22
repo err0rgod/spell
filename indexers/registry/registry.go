@@ -9,6 +9,7 @@ import (
 	"spell/indexers/curl"
 	"spell/indexers/docker"
 	"spell/indexers/flyctl"
+	"spell/indexers/gcloud"
 	"spell/indexers/gh"
 	"spell/indexers/git"
 	"spell/indexers/helm"
@@ -45,5 +46,6 @@ func Adapters() []spellbook.Adapter {
 		stripe.New(),
 		rclone.New(),
 		az.New(),
+		gcloud.New(),
 	}
 }

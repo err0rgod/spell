@@ -8,8 +8,8 @@ package gcloud
 var majorGroups = []string{
 	"artifacts",
 	"auth",
-	"bigquery",
 	"billing",
+	"bq",
 	"builds",
 	"compute",
 	"config",
@@ -52,7 +52,7 @@ var deepPaths = []string{
 	"compute/images",
 	"compute/snapshots",
 	"compute/networks",
-	"compute/subnetworks",
+	"compute/networks/subnets",
 	"compute/instances/list",
 	"compute/instances/create",
 	"compute/instances/delete",
@@ -71,8 +71,8 @@ var deepPaths = []string{
 	"compute/networks/list",
 	"compute/networks/create",
 	"compute/networks/delete",
-	"compute/subnetworks/list",
-	"compute/subnetworks/create",
+	"compute/networks/subnets/list",
+	"compute/networks/subnets/create",
 
 	// Cloud Storage: buckets, objects, and core file operations.
 	"storage/buckets",
@@ -133,8 +133,8 @@ var deepPaths = []string{
 	"run/jobs",
 	"run/services/list",
 	"run/services/describe",
-	"run/services/deploy",
 	"run/services/delete",
+	"run/deploy",
 	"run/jobs/list",
 	"run/jobs/describe",
 	"run/jobs/execute",
@@ -225,15 +225,14 @@ var deepPaths = []string{
 	"deploy/releases",
 	"deploy/releases/create",
 	"deploy/releases/list",
-	"deploy/deliveries/list",
 
 	// KMS.
 	"kms/keyrings",
 	"kms/keys",
-	"kms/versions",
+	"kms/keys/versions",
 	"kms/keyrings/create",
 	"kms/keys/create",
-	"kms/versions/destroy",
+	"kms/keys/versions/destroy",
 
 	// Artifact Registry.
 	"artifacts/repositories",
@@ -242,13 +241,8 @@ var deepPaths = []string{
 	"artifacts/repositories/describe",
 	"artifacts/repositories/list",
 
-	// BigQuery.
-	"bigquery/datasets",
-	"bigquery/tables",
-	"bigquery/datasets/create",
-	"bigquery/datasets/delete",
-	"bigquery/datasets/list",
-	"bigquery/tables/describe",
+	// BigQuery: the legacy bq command group.
+	"bq/migration-workflows",
 
 	// Monitoring.
 	"monitoring/dashboards",

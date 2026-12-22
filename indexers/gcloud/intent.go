@@ -66,8 +66,9 @@ var destructiveVerbs = map[string]bool{
 }
 
 // pathWords lowercases a command path and splits it into individual words,
-// breaking hyphenated tokens apart ("set-machine-type" yields set, machine,
-// type).
+// treating slashes and spaces as token separators and breaking hyphenated
+// tokens apart ("compute/instances/set-machine-type" yields compute,
+// instances, set, machine, type).
 func pathWords(path string) []string {
 	if path == "" {
 		return nil
@@ -81,10 +82,10 @@ func pathWords(path string) []string {
 		seen[w] = true
 		words = append(words, w)
 	}
-	for _, token := range strings.Fields(strings.ToLower(path)) {
-		add(token)
-		for _, part := range strings.Split(token, "-") {
-			add(part)
+	for _, part := range strings.FieldsFunc(strings.ToLower(path), func(r rune) bool { return r == '/' || r == ' ' || r == '\t' }) {
+		add(part)
+		for _, sub := range strings.Split(part, "-") {
+			add(sub)
 		}
 	}
 	return words
