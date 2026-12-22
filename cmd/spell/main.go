@@ -57,8 +57,9 @@ download larger tool packs on demand. Cast requires an API key in
 TOKENHARBOR_API_KEY or SPELL_LLM_API_KEY; everything else works offline.
 `
 
-// version is the CLI version string.
-const version = "1.0.0"
+// version is the CLI version string. It is a variable so release builds can
+// override it with -ldflags "-X main.version=<tag>".
+var version = "1.0.0"
 
 // exitCoder carries an exit status alongside an error.
 type exitCoder struct {
