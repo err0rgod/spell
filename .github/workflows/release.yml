@@ -13,6 +13,7 @@ jobs:
     name: Build ${{ matrix.os }}/${{ matrix.arch }}
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: linux
@@ -25,6 +26,8 @@ jobs:
             arch: arm64
           - os: windows
             arch: amd64
+          - os: windows
+            arch: arm64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -87,13 +90,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          # Create the release as a draft first, upload binaries, checksums,
+          # every tool pack, and finally the manifest, then publish. Consumers
+          # never observe a published release with missing or partial assets.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag=false || true
+          fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
             --title "spell $TAG" \
             --generate-notes \
+            --draft \
             dist/*
-          # Upload device packs and the manifest so "spell add" can install
-          # individual tools from the latest release assets.
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             spellbookdata/packs/*.db.gz
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             spellbookdata/packs.json
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            scripts/install.sh scripts/install.ps1
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

@@ -36,11 +36,54 @@ spell                             interactive mode with inline ghost-text comple
 
 ## Install and build
 
-Requirements: Go 1.26 or newer.
+`spell` is a single static binary with no runtime dependencies. Prebuilt
+binaries are published for every release:
+
+| OS | Architectures | Archive |
+| --- | --- | --- |
+| Linux | amd64, arm64 | `spell_<tag>_linux_<arch>.tar.gz` |
+| macOS | amd64 (Intel), arm64 (Apple Silicon) | `spell_<tag>_darwin_<arch>.tar.gz` |
+| Windows | amd64, arm64 | `spell_<tag>_windows_<arch>.zip` |
+
+### One-line installers
+
+Linux and macOS (POSIX shell). The script checks the SHA-256 checksum from
+`SHA256SUMS.txt` before installing to `/usr/local/bin`, or `~/.local/bin` when
+`/usr/local/bin` is not writable:
 
 ```
-go build ./cmd/spell          # build the spell binary
-go test ./...                 # run the full test suite
+curl -fsSL https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.sh | sh
+```
+
+Pass `--version vX.Y.Z` or `--dir DIR` to pin a release or location. The script
+is also published as a release asset.
+
+Windows (PowerShell). Verifies `SHA256SUMS.txt`, installs to
+`%LOCALAPPDATA%\Programs\spell`, and adds that directory to the user PATH:
+
+```
+irm https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.ps1 | iex
+```
+
+Pass `-Version vX.Y.Z` or `-Dir DIR` when calling the script directly.
+
+### Docker
+
+A multi-arch image (`linux/amd64`, `linux/arm64`) runs the web app:
+
+```
+docker run --rm -p 7777:7777 ghcr.io/err0rgod/spell:latest
+```
+
+### From source
+
+Requirements: Go 1.26 or newer. Cross-compilation needs no toolchain, because
+the SQLite driver is pure Go (`CGO_ENABLED=0`):
+
+```
+go build ./cmd/spell                          # build for the current platform
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o spell-mac ./cmd/spell
+go test ./...                                 # run the full test suite
 ```
 
 The spell binary embeds the pack manifest and the small bootstrap packs (git and

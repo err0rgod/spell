@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -25,6 +26,28 @@ import (
 // pack manifest. It can be overridden with SPELL_PACKS_URL or the --source
 // flag on "spell add".
 const DefaultPacksURL = "https://github.com/err0rgod/spell/releases/latest/download"
+
+// Size limits for untrusted pack input. Compressed packs are capped before
+// allocation and decompressed databases are capped while streaming, so a
+// hostile manifest cannot exhaust memory or disk.
+const (
+	maxManifestBytes       = 4 << 20
+	maxPackDownloadBytes   = 256 << 20
+	maxPackDecompressed    = 512 << 20
+	maxLocalManifestBytes  = 4 << 20
+	packDownloadTimeout    = 2 * time.Minute
+	manifestFetchTimeout   = 30 * time.Second
+	defaultPackFilePattern = `^[A-Za-z0-9][A-Za-z0-9._-]*$`
+)
+
+// toolIDPattern restricts tool identifiers to lowercase identifiers that are
+// safe as file names and as entry ID prefixes. It rejects path separators,
+// dots, colons, and whitespace.
+var toolIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// packFileNamePattern restricts manifest pack file names to a single safe
+// base name with no path separators, colons, or leading dot.
+var packFileNamePattern = regexp.MustCompile(defaultPackFilePattern)
 
 // PackManifest lists the tool packs available at a source.
 type PackManifest struct {
@@ -60,15 +83,71 @@ type InstalledPack struct {
 	InstalledSHA256 string `json:"installed_sha256"`
 }
 
+// ValidToolID reports whether id is a safe lowercase tool identifier.
+func ValidToolID(id string) bool {
+	return toolIDPattern.MatchString(id)
+}
+
+// validPackFileName reports whether name is a safe single path segment for a
+// pack file listed in a manifest.
+func validPackFileName(name string) bool {
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
+		return false
+	}
+	if strings.ContainsAny(name, `/\:`) {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return packFileNamePattern.MatchString(name)
+}
+
+// validateManifest checks every pack entry before any file is fetched or
+// installed. It rejects unsafe tool IDs and file names, missing hashes, and
+// duplicate tool IDs.
+func validateManifest(m PackManifest) error {
+	if m.SchemaVersion != SchemaVersion {
+		return fmt.Errorf("pack manifest schema version %d is not supported (expected %d)", m.SchemaVersion, SchemaVersion)
+	}
+	seen := make(map[string]bool, len(m.Packs))
+	for _, p := range m.Packs {
+		if !ValidToolID(p.Tool) {
+			return fmt.Errorf("pack manifest contains invalid tool id %q", p.Tool)
+		}
+		if seen[p.Tool] {
+			return fmt.Errorf("pack manifest lists tool %q more than once", p.Tool)
+		}
+		seen[p.Tool] = true
+		if !validPackFileName(p.File) {
+			return fmt.Errorf("pack %s has invalid file name %q in manifest", p.Tool, p.File)
+		}
+		if p.SHA256 == "" {
+			return fmt.Errorf("pack %s has no sha256 in the manifest", p.Tool)
+		}
+		if p.Size < 0 {
+			return fmt.Errorf("pack %s has a negative size in the manifest", p.Tool)
+		}
+	}
+	for _, id := range m.Bootstrap {
+		if !ValidToolID(id) {
+			return fmt.Errorf("pack manifest contains invalid bootstrap tool id %q", id)
+		}
+	}
+	return nil
+}
+
 // PacksDir returns the directory holding installed per-tool packs.
 // SPELL_PACKS_DIR overrides the default under the user config directory.
 func PacksDir() (string, error) {
 	if custom := strings.TrimSpace(os.Getenv("SPELL_PACKS_DIR")); custom != "" {
-		return custom, nil
+		return filepath.Abs(custom)
 	}
 	base, err := os.UserConfigDir()
 	if err != nil || base == "" {
-		base = os.TempDir()
+		return "", fmt.Errorf("resolve user config directory: %w", err)
 	}
 	return filepath.Join(base, "spell", "packs"), nil
 }
@@ -78,7 +157,7 @@ func PacksDir() (string, error) {
 func BootstrapDir() (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil || base == "" {
-		base = os.TempDir()
+		return "", fmt.Errorf("resolve user cache directory: %w", err)
 	}
 	return filepath.Join(base, "spell", "bootstrap"), nil
 }
@@ -96,19 +175,21 @@ func EmbeddedManifest() (PackManifest, error) {
 	return m, nil
 }
 
-// extractGzip writes gzip data to a file under dir and returns the file path.
-// The file name includes a content hash so upgrades never reuse stale data.
-func extractGzip(dir, kind string, data []byte) (string, error) {
+// extractGzipLimited decompresses gzip data into dir with a decompressed size
+// cap, returning the extracted file path. The file name includes a content
+// hash so upgrades never reuse stale data. Existing files with the right
+// content hash are reused after a size check.
+func extractGzipLimited(dir, kind string, data []byte, maxBytes int64) (string, error) {
 	if len(data) == 0 {
 		return "", fmt.Errorf("%s pack data is empty", kind)
 	}
 	sum := sha256.Sum256(data)
 	name := kind + "-" + hex.EncodeToString(sum[:8]) + ".db"
 	target := filepath.Join(dir, name)
-	if info, err := os.Stat(target); err == nil && info.Size() > 0 {
+	if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
 		return target, nil
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("create pack directory: %w", err)
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(data))
@@ -127,21 +208,50 @@ func extractGzip(dir, kind string, data []byte) (string, error) {
 			os.Remove(tmpPath)
 		}
 	}()
-	if _, err := io.Copy(tmp, zr); err != nil {
+	limited := io.LimitReader(zr, maxBytes+1)
+	n, err := io.Copy(tmp, limited)
+	if err != nil {
 		tmp.Close()
 		return "", fmt.Errorf("extract %s pack: %w", kind, err)
+	}
+	if n > maxBytes {
+		tmp.Close()
+		return "", fmt.Errorf("extract %s pack: decompressed size exceeds the %d byte limit", kind, maxBytes)
 	}
 	if err := tmp.Close(); err != nil {
 		return "", fmt.Errorf("close pack file: %w", err)
 	}
-	if err := os.Rename(tmpPath, target); err != nil {
-		if info, statErr := os.Stat(target); statErr == nil && info.Size() > 0 {
-			return target, nil
-		}
+	if err := replaceFile(tmpPath, target); err != nil {
 		return "", fmt.Errorf("install pack cache file: %w", err)
 	}
 	cleanup = false
 	return target, nil
+}
+
+// replaceFile renames src over dst. On Windows a rename over an existing file
+// can fail transiently; it retries briefly before falling back to removing
+// the destination and renaming again.
+func replaceFile(src, dst string) error {
+	var lastErr error
+	for attempt := 0; attempt < 4; attempt++ {
+		if err := os.Rename(src, dst); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+		if _, statErr := os.Stat(dst); statErr != nil {
+			// The destination does not exist; retrying will not help.
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * 25 * time.Millisecond)
+	}
+	if removeErr := os.Remove(dst); removeErr != nil && !os.IsNotExist(removeErr) {
+		return lastErr
+	}
+	if err := os.Rename(src, dst); err != nil {
+		return err
+	}
+	return nil
 }
 
 // ExtractBootstrap extracts the embedded bootstrap packs and returns their
@@ -157,11 +267,14 @@ func ExtractBootstrap() ([]string, error) {
 	}
 	var paths []string
 	for _, tool := range manifest.Bootstrap {
+		if !ValidToolID(tool) {
+			return nil, fmt.Errorf("embedded bootstrap tool id %q is invalid", tool)
+		}
 		data, ok := spellbookdata.Bootstrap[tool]
 		if !ok || len(data) == 0 {
 			return nil, fmt.Errorf("embedded bootstrap pack %q is missing", tool)
 		}
-		path, err := extractGzip(dir, "bootstrap-"+tool, data)
+		path, err := extractGzipLimited(dir, "bootstrap-"+tool, data, maxPackDecompressed)
 		if err != nil {
 			return nil, err
 		}
@@ -171,7 +284,10 @@ func ExtractBootstrap() ([]string, error) {
 }
 
 // InstalledPacks lists installed packs in the packs directory ordered by tool
-// ID. A missing directory is not an error.
+// ID. A missing directory is not an error. Entries with unreadable metadata,
+// missing database files, or a database that fails its recorded checksum are
+// reported on stderr and skipped so one damaged pack cannot disable every
+// command; RemovePack can still clean them up.
 func InstalledPacks() ([]InstalledPack, error) {
 	dir, err := PacksDir()
 	if err != nil {
@@ -186,23 +302,37 @@ func InstalledPacks() ([]InstalledPack, error) {
 	}
 	var packs []InstalledPack
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		metaPath := filepath.Join(dir, e.Name())
+		raw, err := os.ReadFile(metaPath)
 		if err != nil {
-			return nil, fmt.Errorf("read pack metadata %s: %w", e.Name(), err)
+			warnf("spellbook: skipping pack metadata %s: %v", e.Name(), err)
+			continue
 		}
 		var p InstalledPack
 		if err := json.Unmarshal(raw, &p); err != nil {
-			return nil, fmt.Errorf("parse pack metadata %s: %w", e.Name(), err)
-		}
-		if p.Tool == "" || p.FileName == "" {
+			warnf("spellbook: skipping corrupt pack metadata %s: %v (remove it with spell remove %s)", e.Name(), err, strings.TrimSuffix(e.Name(), ".json"))
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(dir, p.FileName)); err != nil {
-			return nil, fmt.Errorf("installed pack %s is missing its database file %s: %w", p.Tool, p.FileName, err)
+		if !ValidToolID(p.Tool) || p.FileName == "" || filepath.Base(p.FileName) != p.FileName || strings.ContainsAny(p.FileName, `:/\`) {
+			warnf("spellbook: skipping pack metadata %s with unsafe names", e.Name())
+			continue
 		}
+		dbPath := filepath.Join(dir, p.FileName)
+		info, err := os.Stat(dbPath)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			warnf("spellbook: skipping pack %s: database file %s is missing or empty (run spell remove %s, then spell add %s)", p.Tool, p.FileName, p.Tool, p.Tool)
+			continue
+		}
+		if p.InstalledSHA256 != "" {
+			if got, err := fileSHA256(dbPath); err != nil || !strings.EqualFold(got, p.InstalledSHA256) {
+				warnf("spellbook: skipping pack %s: database file %s failed its checksum (run spell remove %s, then spell add %s)", p.Tool, p.FileName, p.Tool, p.Tool)
+				continue
+			}
+		}
+		p.FileName = filepath.Base(p.FileName)
 		packs = append(packs, p)
 	}
 	sort.SliceStable(packs, func(i, j int) bool { return packs[i].Tool < packs[j].Tool })
@@ -241,6 +371,11 @@ func OpenDefault(ctx context.Context) (*Library, error) {
 	}
 	var stores []*Store
 	seen := make(map[string]bool)
+	closeAll := func() {
+		for _, s := range stores {
+			s.Close()
+		}
+	}
 	add := func(path string) error {
 		abs, err := filepath.Abs(path)
 		if err != nil {
@@ -259,35 +394,66 @@ func OpenDefault(ctx context.Context) (*Library, error) {
 	}
 	bootstrapPaths, err := ExtractBootstrap()
 	if err != nil {
-		for _, s := range stores {
-			s.Close()
-		}
+		closeAll()
 		return nil, err
 	}
 	for _, p := range bootstrapPaths {
 		if err := add(p); err != nil {
-			for _, s := range stores {
-				s.Close()
-			}
+			closeAll()
 			return nil, err
 		}
 	}
 	installedPaths, err := InstalledPaths()
 	if err != nil {
-		for _, s := range stores {
-			s.Close()
-		}
+		closeAll()
 		return nil, err
 	}
 	for _, p := range installedPaths {
 		if err := add(p); err != nil {
-			for _, s := range stores {
-				s.Close()
-			}
+			closeAll()
 			return nil, err
 		}
 	}
-	return NewLibrary(stores...), nil
+	return newDedupedLibrary(ctx, stores)
+}
+
+// newDedupedLibrary builds a Library from stores, dropping earlier stores
+// whose tool IDs are also provided by a later store. Installed packs are
+// added after bootstrap packs, so a later duplicate wins and its earlier
+// store is closed. Every store is expected to hold one tool pack.
+func newDedupedLibrary(ctx context.Context, stores []*Store) (*Library, error) {
+	closeAll := func() {
+		for _, s := range stores {
+			if s != nil {
+				s.Close()
+			}
+		}
+	}
+	owner := make(map[string]int)
+	for i, s := range stores {
+		tools, err := s.Tools(ctx)
+		if err != nil {
+			closeAll()
+			return nil, err
+		}
+		for _, t := range tools {
+			owner[t.ID] = i
+		}
+	}
+	kept := make([]*Store, len(stores))
+	for _, idx := range owner {
+		kept[idx] = stores[idx]
+	}
+	final := make([]*Store, 0, len(stores))
+	for i, s := range stores {
+		if kept[i] == s {
+			final = append(final, s)
+			continue
+		}
+		// Replaced by a later pack for every tool it provided.
+		s.Close()
+	}
+	return NewLibrary(final...), nil
 }
 
 // FetchManifest downloads and decodes the pack manifest from a source base URL
@@ -299,9 +465,9 @@ func FetchManifest(ctx context.Context, baseURL string, hc *http.Client) (PackMa
 		return m, errors.New("packs source URL is empty")
 	}
 	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+		hc = &http.Client{Timeout: manifestFetchTimeout}
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, manifestFetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, baseURL+"/packs.json", nil)
 	if err != nil {
@@ -317,17 +483,30 @@ func FetchManifest(ctx context.Context, baseURL string, hc *http.Client) (PackMa
 	if resp.StatusCode != http.StatusOK {
 		return m, fmt.Errorf("fetch pack manifest: HTTP %d from %s/packs.json", resp.StatusCode, baseURL)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := readLimited(resp.Body, maxManifestBytes)
 	if err != nil {
 		return m, fmt.Errorf("read pack manifest: %w", err)
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return m, fmt.Errorf("parse pack manifest: %w", err)
 	}
-	if m.SchemaVersion != SchemaVersion {
-		return m, fmt.Errorf("pack manifest schema version %d is not supported (expected %d)", m.SchemaVersion, SchemaVersion)
+	if err := validateManifest(m); err != nil {
+		return m, err
 	}
 	return m, nil
+}
+
+// readLimited reads at most max bytes and reports an error when the input is
+// larger instead of silently truncating it.
+func readLimited(r io.Reader, max int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, fmt.Errorf("input exceeds the %d byte limit", max)
+	}
+	return data, nil
 }
 
 // OpenSource loads a manifest from a local directory or an http(s) URL.
@@ -345,11 +524,15 @@ func OpenSource(ctx context.Context, source string, hc *http.Client) (PackManife
 			return PackManifest{}, nil, err
 		}
 		base := strings.TrimRight(source, "/")
+		client := hc
+		if client == nil {
+			client = &http.Client{}
+		}
 		fetch := func(file string) ([]byte, error) {
-			if file == "" || strings.ContainsAny(file, `/\`) || file == "." || file == ".." {
+			if !validPackFileName(file) {
 				return nil, fmt.Errorf("invalid pack file name %q in manifest", file)
 			}
-			reqCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			reqCtx, cancel := context.WithTimeout(ctx, packDownloadTimeout)
 			defer cancel()
 			u := base + "/" + url.PathEscape(file)
 			req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u, nil)
@@ -358,10 +541,7 @@ func OpenSource(ctx context.Context, source string, hc *http.Client) (PackManife
 			}
 			req.Header.Set("Accept", "application/octet-stream")
 			req.Header.Set("User-Agent", "spell-packs/1")
-			if hc == nil {
-				hc = &http.Client{}
-			}
-			resp, err := hc.Do(req)
+			resp, err := client.Do(req)
 			if err != nil {
 				return nil, fmt.Errorf("fetch pack %s: %w", file, err)
 			}
@@ -369,7 +549,7 @@ func OpenSource(ctx context.Context, source string, hc *http.Client) (PackManife
 			if resp.StatusCode != http.StatusOK {
 				return nil, fmt.Errorf("fetch pack %s: HTTP %d", file, resp.StatusCode)
 			}
-			data, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+			data, err := readLimited(resp.Body, maxPackDownloadBytes)
 			if err != nil {
 				return nil, fmt.Errorf("read pack %s: %w", file, err)
 			}
@@ -385,7 +565,13 @@ func OpenSource(ctx context.Context, source string, hc *http.Client) (PackManife
 	if !info.IsDir() {
 		return PackManifest{}, nil, fmt.Errorf("packs source %s must be a directory or an http(s) URL", source)
 	}
-	raw, err := os.ReadFile(filepath.Join(source, "packs.json"))
+	manifestPath := filepath.Join(source, "packs.json")
+	mf, err := os.Open(manifestPath)
+	if err != nil {
+		return PackManifest{}, nil, fmt.Errorf("read packs source manifest: %w", err)
+	}
+	defer mf.Close()
+	raw, err := readLimited(mf, maxLocalManifestBytes)
 	if err != nil {
 		return PackManifest{}, nil, fmt.Errorf("read packs source manifest: %w", err)
 	}
@@ -393,15 +579,20 @@ func OpenSource(ctx context.Context, source string, hc *http.Client) (PackManife
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return PackManifest{}, nil, fmt.Errorf("parse packs source manifest: %w", err)
 	}
-	if m.SchemaVersion != SchemaVersion {
-		return PackManifest{}, nil, fmt.Errorf("pack manifest schema version %d is not supported (expected %d)", m.SchemaVersion, SchemaVersion)
+	if err := validateManifest(m); err != nil {
+		return PackManifest{}, nil, err
 	}
 	dir := source
 	fetch := func(file string) ([]byte, error) {
-		if file == "" || strings.ContainsAny(file, `/\`) || file == "." || file == ".." {
+		if !validPackFileName(file) {
 			return nil, fmt.Errorf("invalid pack file name %q in manifest", file)
 		}
-		return os.ReadFile(filepath.Join(dir, file))
+		f, err := os.Open(filepath.Join(dir, file))
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return readLimited(f, maxPackDownloadBytes)
 	}
 	return m, fetch, nil
 }
@@ -429,14 +620,26 @@ func (m PackManifest) FindPack(query string) (PackInfo, bool) {
 
 // InstallPack verifies and installs one pack into the packs directory. It
 // verifies the compressed bytes against the manifest sha256, extracts the
-// database, checks that it opens with the current schema version and contains
-// only the advertised tool, then writes the metadata atomically.
+// database with a size cap, checks that it opens with the current schema
+// version and contains only the advertised tool, then installs the database
+// under a content-addressed name and writes metadata last. If metadata
+// writing fails the new database file is removed, leaving any previous
+// install intact.
 func InstallPack(ctx context.Context, p PackInfo, data []byte) error {
 	if p.Tool == "" || p.File == "" {
 		return errors.New("pack manifest entry is incomplete")
 	}
+	if !ValidToolID(p.Tool) {
+		return fmt.Errorf("invalid tool id %q in pack manifest", p.Tool)
+	}
+	if !validPackFileName(p.File) {
+		return fmt.Errorf("invalid file name %q for pack %s", p.File, p.Tool)
+	}
 	if p.SHA256 == "" {
 		return fmt.Errorf("pack %s has no sha256 in the manifest", p.Tool)
+	}
+	if int64(len(data)) > maxPackDownloadBytes {
+		return fmt.Errorf("pack %s exceeds the %d byte download limit", p.Tool, maxPackDownloadBytes)
 	}
 	sum := sha256.Sum256(data)
 	got := hex.EncodeToString(sum[:])
@@ -450,7 +653,7 @@ func InstallPack(ctx context.Context, p PackInfo, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create packs directory: %w", err)
 	}
 	tmpDir, err := os.MkdirTemp(dir, ".install-*")
@@ -458,7 +661,7 @@ func InstallPack(ctx context.Context, p PackInfo, data []byte) error {
 		return fmt.Errorf("create pack staging directory: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
-	dbPath, err := extractGzip(tmpDir, p.Tool, data)
+	dbPath, err := extractGzipLimited(tmpDir, p.Tool, data, maxPackDecompressed)
 	if err != nil {
 		return fmt.Errorf("extract pack %s: %w", p.Tool, err)
 	}
@@ -480,28 +683,53 @@ func InstallPack(ctx context.Context, p PackInfo, data []byte) error {
 		return fmt.Errorf("read extracted pack %s: %w", p.Tool, err)
 	}
 	installedSum := sha256.Sum256(rawDB)
+	dbSHA := hex.EncodeToString(installedSum[:])
+	// Content-addressed database name: a new install never overwrites the
+	// database referenced by the existing metadata, so an interrupted install
+	// cannot corrupt the previous one.
+	fileName := p.Tool + "-" + dbSHA[:12] + ".db"
+	metaPath := filepath.Join(dir, p.Tool+".json")
+	oldFileName := ""
+	if oldRaw, err := os.ReadFile(metaPath); err == nil {
+		var old InstalledPack
+		if json.Unmarshal(oldRaw, &old) == nil && old.FileName != "" && filepath.Base(old.FileName) == old.FileName {
+			oldFileName = old.FileName
+		}
+	}
+	if err := writeFileAtomic(filepath.Join(dir, fileName), rawDB); err != nil {
+		return fmt.Errorf("install pack %s: %w", p.Tool, err)
+	}
 	meta := InstalledPack{
 		PackInfo:        p,
-		FileName:        p.Tool + ".db",
-		InstalledSHA256: hex.EncodeToString(installedSum[:]),
-	}
-	if err := writeFileAtomic(filepath.Join(dir, meta.FileName), rawDB); err != nil {
-		return fmt.Errorf("install pack %s: %w", p.Tool, err)
+		FileName:        fileName,
+		InstalledSHA256: dbSHA,
 	}
 	metaRaw, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
+		os.Remove(filepath.Join(dir, fileName))
 		return err
 	}
 	metaRaw = append(metaRaw, '\n')
-	if err := writeFileAtomic(filepath.Join(dir, p.Tool+".json"), metaRaw); err != nil {
+	if err := writeFileAtomic(metaPath, metaRaw); err != nil {
+		if fileName != oldFileName {
+			os.Remove(filepath.Join(dir, fileName))
+		}
 		return fmt.Errorf("write pack metadata %s: %w", p.Tool, err)
+	}
+	if oldFileName != "" && oldFileName != fileName {
+		os.Remove(filepath.Join(dir, oldFileName))
 	}
 	return nil
 }
 
-// RemovePack deletes an installed pack and its metadata. Bootstrap packs
-// cannot be removed.
+// RemovePack deletes an installed pack and its metadata. It tolerates
+// corrupt metadata so a damaged pack can always be cleaned up: with
+// unreadable metadata it removes the metadata file and the conventional
+// <tool>.db file. A missing pack returns false and no error.
 func RemovePack(toolID string) (bool, error) {
+	if !ValidToolID(toolID) {
+		return false, fmt.Errorf("invalid tool id %q", toolID)
+	}
 	dir, err := PacksDir()
 	if err != nil {
 		return false, err
@@ -515,15 +743,38 @@ func RemovePack(toolID string) (bool, error) {
 		return false, fmt.Errorf("read pack metadata: %w", err)
 	}
 	var meta InstalledPack
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		return false, fmt.Errorf("parse pack metadata: %w", err)
-	}
+	corrupt := json.Unmarshal(raw, &meta) != nil
 	removed := false
-	if meta.FileName != "" && filepath.Base(meta.FileName) == meta.FileName {
-		if err := os.Remove(filepath.Join(dir, meta.FileName)); err == nil {
+	removeDB := func(name string) error {
+		if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, `:/\`) {
+			return nil
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err == nil {
 			removed = true
 		} else if !os.IsNotExist(err) {
-			return false, fmt.Errorf("remove pack %s: %w", toolID, err)
+			return fmt.Errorf("remove pack %s: %w", toolID, err)
+		}
+		return nil
+	}
+	if corrupt {
+		if err := removeDB(toolID + ".db"); err != nil {
+			return false, err
+		}
+		// Remove content-addressed database files belonging to this tool.
+		if entries, readErr := os.ReadDir(dir); readErr == nil {
+			prefix := toolID + "-"
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".db") || !strings.HasPrefix(e.Name(), prefix) {
+					continue
+				}
+				if err := removeDB(e.Name()); err != nil {
+					return false, err
+				}
+			}
+		}
+	} else {
+		if err := removeDB(meta.FileName); err != nil {
+			return false, err
 		}
 	}
 	if err := os.Remove(metaPath); err != nil && !os.IsNotExist(err) {
@@ -532,10 +783,27 @@ func RemovePack(toolID string) (bool, error) {
 	return removed, nil
 }
 
+// fileSHA256 returns the hex sha256 of a file.
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 // writeFileAtomic writes data to a temporary file in the same directory and
 // renames it into place, replacing any existing file on Windows too.
 func writeFileAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
 		return err
@@ -550,14 +818,15 @@ func writeFileAtomic(path string, data []byte) error {
 		os.Remove(tmpPath)
 		return err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		if removeErr := os.Remove(path); removeErr == nil || errors.Is(removeErr, os.ErrNotExist) {
-			if renameErr := os.Rename(tmpPath, path); renameErr == nil {
-				return nil
-			}
-		}
+	if err := replaceFile(tmpPath, path); err != nil {
 		os.Remove(tmpPath)
 		return err
 	}
 	return nil
+}
+
+// warnf writes a non-fatal diagnostic to stderr. It is used for damaged pack
+// metadata so one bad file never disables every command.
+func warnf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
 }

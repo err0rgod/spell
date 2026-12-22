@@ -251,25 +251,29 @@ func run(args []string) error {
 	if err != nil {
 		return &exitCoder{err: err, code: 2}
 	}
-	if cfg.helpRequested {
-		fmt.Print(usageLines)
-		return nil
-	}
-	if cfg.showVersion || (len(args) == 1 && (args[0] == "version")) {
-		fmt.Println("spell " + version)
-		return nil
-	}
-	if len(args) == 0 || (len(args) == 1 && (args[0] == "-h" || args[0] == "--help")) {
-		fmt.Print(usageLines)
-		return nil
+	// Pack management commands are handled before help/version interception
+	// so `spell add --help` and `spell list -h` print the pack usage.
+	if handled, err := maybeRunPackCommand(context.Background(), args); handled {
+		return err
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Pack management commands do not need the catalog opened first.
-	if handled, err := maybeRunPackCommand(ctx, args); handled {
-		return err
+	// Help and version are only intercepted before any positional token, so
+	// `spell git commit --help` and `spell git -h` still pass through to the
+	// command lookup below instead of printing Spell's own usage.
+	if len(args) == 0 || !hasPositionalBeforeFlag(args, "h", "help") {
+		if cfg.helpRequested || len(args) == 0 {
+			fmt.Print(usageLines)
+			return nil
+		}
+	}
+	if !hasPositionalBeforeFlag(args, "version") {
+		if cfg.showVersion || (len(args) == 1 && args[0] == "version") {
+			fmt.Println("spell " + version)
+			return nil
+		}
 	}
 
 	lib, err := spellbook.OpenDefault(ctx)
@@ -297,6 +301,8 @@ func run(args []string) error {
 	switch {
 	case cfg.cast:
 		return runCast(ctx, lib, rest, cfg)
+	case len(rest) > 0 && rest[0] == "cast":
+		return runCast(ctx, lib, rest[1:], cfg)
 	case len(rest) == 1 && rest[0] == "web":
 		return runWeb(ctx, lib, cfg.addr)
 	case len(rest) == 0:
@@ -304,22 +310,65 @@ func run(args []string) error {
 			return errNoTool
 		}
 		return tui.Run(ctx, tui.Options{Store: spellbook.Catalog(lib)})
-	case len(rest) == 1 && (rest[0] == "cast" || rest[0] == "help"):
-		if rest[0] == "help" {
-			fmt.Print(usageLines)
-			return nil
-		}
-		return runCast(ctx, lib, nil, cfg)
+	case len(rest) == 1 && rest[0] == "help":
+		fmt.Print(usageLines)
+		return nil
 	default:
 		return runLookup(ctx, lib, rest, cfg)
 	}
 }
 
+// hasPositionalBeforeFlag reports whether a positional token appears before
+// any of the named flags in args. It lets help and version flags that follow
+// a tool command be treated as tool arguments rather than Spell flags.
+func hasPositionalBeforeFlag(args []string, names ...string) bool {
+	isNamed := func(name string) bool {
+		for _, n := range names {
+			if name == n {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			return true
+		}
+		name := strings.TrimLeft(tok, "-")
+		hasEq := strings.Contains(name, "=")
+		if eq := strings.IndexByte(name, '='); eq >= 0 {
+			name = name[:eq]
+		}
+		if isNamed(name) {
+			return false
+		}
+		if !hasEq {
+			if arity, ok := flagArity[name]; ok && !arity && i+1 < len(args) {
+				i++
+			}
+		}
+	}
+	return false
+}
+
 // packSubcommand returns the first positional token if it names a pack
-// management subcommand.
+// management subcommand. Flags that take a separate value are skipped along
+// with their value so `spell --source DIR list` is recognized.
 func packSubcommand(args []string) string {
-	for _, tok := range args {
-		if strings.HasPrefix(tok, "-") {
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if tok == "--" {
+			return ""
+		}
+		if strings.HasPrefix(tok, "-") && tok != "-" {
+			name := strings.TrimLeft(tok, "-")
+			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				continue
+			}
+			if arity, ok := flagArity[name]; ok && !arity && i+1 < len(args) {
+				i++
+			}
 			continue
 		}
 		switch tok {
@@ -423,8 +472,10 @@ func runWeb(ctx context.Context, lib *spellbook.Library, addr string) error {
 	if err != nil {
 		return fmt.Errorf("start web: %w", err)
 	}
-	fmt.Printf("spell web listening on http://%s (Ctrl+C to stop)\n", addr)
-	if err := server.ListenAndServe(ctx, addr); err != nil && ctx.Err() == nil {
+	err = server.ListenAndServe(ctx, addr, func(bound string) {
+		fmt.Printf("spell web listening on http://%s (Ctrl+C to stop)\n", bound)
+	})
+	if err != nil && ctx.Err() == nil {
 		return fmt.Errorf("web server: %w", err)
 	}
 	return nil

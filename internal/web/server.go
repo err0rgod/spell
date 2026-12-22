@@ -12,6 +12,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -127,16 +128,24 @@ func (s *Server) Handler() http.Handler {
 }
 
 // ListenAndServe starts the HTTP server and blocks until ctx is cancelled or
-// the server fails. Context cancellation triggers a graceful shutdown.
-func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
+// the server fails. It binds the listen address before returning the ready
+// callback so callers can print an accurate URL only after a successful bind.
+func (s *Server) ListenAndServe(ctx context.Context, addr string, ready func(addr string)) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           s.mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	if ready != nil {
+		ready(ln.Addr().String())
+	}
 	errCh := make(chan error, 1)
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 			return
 		}

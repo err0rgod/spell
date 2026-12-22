@@ -55,15 +55,12 @@ type listEntry struct {
 }
 
 func runList(ctx context.Context, jsonOut bool) error {
-	bootstrapTools := map[string]bool{}
 	manifest, _ := spellbook.EmbeddedManifest()
 	info := map[string]listEntry{}
 	for _, p := range manifest.Packs {
-		bootstrapTools[p.Tool] = p.Bootstrap
 		info[p.Tool] = listEntry{Tool: p.Tool, Name: p.Name, Version: p.Version, Entries: p.Entries, Bootstrap: p.Bootstrap}
 	}
 	for _, id := range manifest.Bootstrap {
-		bootstrapTools[id] = true
 		if _, ok := info[id]; !ok {
 			info[id] = listEntry{Tool: id, Bootstrap: true}
 		}
@@ -128,8 +125,11 @@ func runAdd(ctx context.Context, tools []string, source string, jsonOut bool) er
 	for _, p := range installed {
 		installedByTool[p.Tool] = p
 	}
+	// Bootstrap packs are embedded in the binary and must never be installed
+	// as duplicates of the embedded copy.
+	embedded, _ := spellbook.EmbeddedManifest()
 	bootstrapSet := map[string]bool{}
-	for _, id := range manifest.Bootstrap {
+	for _, id := range embedded.Bootstrap {
 		bootstrapSet[id] = true
 	}
 	type outcome struct {
@@ -146,11 +146,6 @@ func runAdd(ctx context.Context, tools []string, source string, jsonOut bool) er
 			continue
 		}
 		p, ok := manifest.FindPack(query)
-		if !ok {
-			if p2, ok2 := manifest.FindPack(strings.ToLower(query)); ok2 {
-				p, ok = p2, true
-			}
-		}
 		if !ok {
 			outcomes = append(outcomes, outcome{Tool: query, Status: "error", Message: "not found in the pack manifest"})
 			failed = true
@@ -210,11 +205,10 @@ func runRemove(tools []string) error {
 	if err != nil {
 		manifest = spellbook.PackManifest{}
 	}
-	bootstrapSet := map[string]bool{}
+	embeddedBootstrap := map[string]bool{}
 	for _, id := range manifest.Bootstrap {
-		bootstrapSet[id] = true
+		embeddedBootstrap[id] = true
 	}
-	removedAny := false
 	for _, q := range tools {
 		tool := strings.ToLower(strings.TrimSpace(q))
 		if tool == "" {
@@ -223,9 +217,8 @@ func runRemove(tools []string) error {
 		if p, ok := manifest.FindPack(tool); ok {
 			tool = p.Tool
 		}
-		if bootstrapSet[tool] {
-			fmt.Printf("  %-12s bootstrap pack is embedded in the binary and cannot be removed\n", tool)
-			continue
+		if !spellbook.ValidToolID(tool) {
+			return &exitCoder{err: fmt.Errorf("invalid tool name %q", q), code: 2}
 		}
 		removed, err := spellbook.RemovePack(tool)
 		if err != nil {
@@ -233,12 +226,12 @@ func runRemove(tools []string) error {
 		}
 		if removed {
 			fmt.Printf("  %-12s removed\n", tool)
-			removedAny = true
+		} else if embeddedBootstrap[tool] {
+			fmt.Printf("  %-12s bootstrap pack is embedded in the binary and cannot be removed\n", tool)
 		} else {
 			fmt.Printf("  %-12s not installed\n", tool)
 		}
 	}
-	_ = removedAny
 	return nil
 }
 
@@ -261,12 +254,17 @@ func runUpdate(ctx context.Context, tools []string, source string) error {
 			targets = append(targets, p.Tool)
 		}
 	} else {
+		embedded, _ := spellbook.EmbeddedManifest()
 		for _, t := range tools {
-			t = strings.ToLower(strings.TrimSpace(t))
-			if installedSet[t] {
-				targets = append(targets, t)
+			key := strings.ToLower(strings.TrimSpace(t))
+			canonical := key
+			if p, ok := embedded.FindPack(key); ok {
+				canonical = p.Tool
+			}
+			if installedSet[canonical] {
+				targets = append(targets, canonical)
 			} else {
-				fmt.Printf("  %-12s not installed\n", t)
+				fmt.Printf("  %-12s not installed\n", key)
 			}
 		}
 	}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Publish per-tool spellbook packs and the pack manifest to the GitHub release
-# for the given tag. The release workflow calls this as part of a tag build.
+# for the given tag. The release workflow performs the same steps on every tag
+# build; this script is for manual repair or re-publication.
 #
 # Usage: scripts/publish-packs.sh <tag>
 # Environment: GH_TOKEN or gh auth, GITHUB_REPOSITORY.
@@ -18,25 +19,24 @@ cd "$(dirname "$0")/.."
 echo "== verifying packs =="
 go run ./tools/spellgen -check
 
-echo "== collecting assets =="
-ASSETS="spellbookdata/packs.json"
-for f in spellbookdata/packs/*.db.gz; do
-  ASSETS="$ASSETS $f"
-done
-echo "$ASSETS"
+shopt -s nullglob
+PACKS=(spellbookdata/packs/*.db.gz)
+if [ "${#PACKS[@]}" -eq 0 ]; then
+  echo "no pack files found under spellbookdata/packs" >&2
+  exit 1
+fi
+if [ ! -f spellbookdata/packs.json ]; then
+  echo "spellbookdata/packs.json is missing; run go run ./tools/spellgen" >&2
+  exit 1
+fi
 
-# Ensure the release exists, creating it if this is the first upload.
 if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
   gh release create "$TAG" --repo "$REPO" --title "spell $TAG" --generate-notes --verify-tag
 fi
 
-echo "== uploading packs to release $TAG =="
+echo "== uploading ${#PACKS[@]} packs to release $TAG =="
 # Upload packs first, then the manifest last so consumers never see a
 # manifest that references files that are not published yet.
-PACK_ASSETS=""
-for f in spellbookdata/packs/*.db.gz; do
-  PACK_ASSETS="$PACK_ASSETS $f"
-done
-gh release upload "$TAG" --repo "$REPO" --clobber $PACK_ASSETS
-gh release upload "$TAG" --repo "$REPO" --clobber spellbookdata/packs.json
+gh release upload "$TAG" --repo "$REPO" --clobber "${PACKS[@]}"
+gh release upload "$TAG" --repo "$REPO" --clobber "spellbookdata/packs.json"
 echo "published packs and manifest to release $TAG"

@@ -195,13 +195,14 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 	if candidateLimit > 600 {
 		candidateLimit = 600
 	}
-	// Search candidate limits below are per database. The candidate pool for
-	// rescoring is bounded as a whole so installing many packs stays fast.
+	// Search candidate limits are per database. The overall pool is bounded
+	// to roughly candidateLimit plus a small per-pack floor so installing
+	// many packs stays fast.
 	perDB := candidateLimit
 	if len(e.dbs) > 1 {
 		perDB = candidateLimit / len(e.dbs)
-		if perDB < 40 {
-			perDB = 40
+		if perDB < 8 {
+			perDB = 8
 		}
 	}
 	var candidates []candidate
@@ -232,58 +233,144 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 		examplesSet := toSet(textutil.Tokenize(c.examples))
 		score := c.base
 		matched := make([]string, 0, len(originals))
-		covered := 0
+		// coverage is a weighted sum: an exact path, tool, intent, or concept
+		// match counts as a full match, while a summary, flag, explanation,
+		// or example match counts as a half match. This keeps a command whose
+		// path expresses the requested action (for example git reset for
+		// "undo last commit") above an unrelated command that merely
+		// mentions one word of the query in its summary.
+		coverage := 0.0
+		// conceptHits counts query tokens covered only indirectly through
+		// the intent lexicon (for example "redirects" matching a summary
+		// that says "follow redirects" via the redirect/routing lexicon
+		// group). Each concept hit adds a smaller bonus than a direct
+		// match so exact wording still wins on ties.
+		conceptHits := 0.0
 		for _, tok := range originals {
-			hit := false
+			best := 0.0
+			strong := false
 			if _, ok := pathSet[tok]; ok {
 				score += 15.0
-				hit = true
+				best = 1.0
+				strong = true
 			} else if len(tok) >= 3 && hasPrefixToken(pathSet, tok) {
 				score += 6.0
-				hit = true
+				best = 0.8
+				strong = true
 			}
 			if _, ok := toolSet[tok]; ok {
 				score += 6.0
-				hit = true
-			}
-			if _, ok := summarySet[tok]; ok {
-				score += 2.0
-				hit = true
-			} else if len(tok) >= 4 && hasPrefixToken(summarySet, tok) {
-				score += 0.5
-				hit = true
+				if best < 0.8 {
+					best = 0.8
+				}
+				strong = true
 			}
 			if _, ok := intentSet[tok]; ok {
 				score += 3.0
-				hit = true
+				if best < 0.9 {
+					best = 0.9
+				}
+				strong = true
 			} else if len(tok) >= 4 && hasPrefixToken(intentSet, tok) {
 				score += 0.75
-				hit = true
+				if best < 0.6 {
+					best = 0.6
+				}
 			}
-			if _, ok := flagsSet[tok]; ok {
-				score += 2.5
-				hit = true
+			if !strong {
+				direct := false
+				if _, ok := summarySet[tok]; ok {
+					score += 2.0
+					if best < 0.5 {
+						best = 0.5
+					}
+					direct = true
+				} else if len(tok) >= 4 && hasPrefixToken(summarySet, tok) {
+					score += 0.5
+					if best < 0.4 {
+						best = 0.4
+					}
+					direct = true
+				}
+				if _, ok := flagsSet[tok]; ok {
+					score += 2.5
+					if best < 0.5 {
+						best = 0.5
+					}
+					direct = true
+				}
+				if _, ok := explanationSet[tok]; ok {
+					score += 0.5
+					if best < 0.3 {
+						best = 0.3
+					}
+				}
+				if _, ok := examplesSet[tok]; ok {
+					score += 0.5
+					if best < 0.3 {
+						best = 0.3
+					}
+				}
+				// Concept matches: if the query token maps through the intent
+				// lexicon to a word in this command's path, intent, or
+				// summary, treat the token as covered. The direct summary
+				// match above wins when the summary already contains the
+				// query word; the concept path adds a smaller bonus so
+				// "undo" reaches reset, revert, or amend even when the
+				// command never says "undo".
+				if !direct {
+					for _, syn := range lexicon[tok] {
+						if _, isStop := stopTokens[syn]; isStop {
+							continue
+						}
+						if _, ok := pathSet[syn]; ok {
+							score += 5.0
+							if best < 0.7 {
+								best = 0.7
+							}
+							conceptHits += 1.0
+							break
+						}
+						if _, ok := intentSet[syn]; ok {
+							score += 3.5
+							if best < 0.6 {
+								best = 0.6
+							}
+							conceptHits += 1.0
+							break
+						}
+						if _, ok := summarySet[syn]; ok {
+							score += 1.2
+							if best < 0.45 {
+								best = 0.45
+							}
+							conceptHits += 0.5
+							break
+						}
+					}
+				}
 			}
-			if _, ok := explanationSet[tok]; ok {
-				score += 0.5
-				hit = true
-			}
-			if _, ok := examplesSet[tok]; ok {
-				score += 0.5
-				hit = true
-			}
-			if hit {
+			if best > 0 {
 				matched = append(matched, tok)
-				covered++
 			}
+			coverage += best
 		}
 		if len(originals) > 0 {
 			// Reward covering every query token much more than covering a
 			// subset, so a command that matches all words beats one that
-			// matches one word plus several loose synonyms.
-			score += 18.0 * float64(covered) / float64(len(originals))
-			if covered == len(originals) {
-				score += 14.0
+			// matches one word plus several loose synonyms. Concept-only
+			// coverage receives a slightly smaller share so a direct match
+			// on every word wins on ties.
+			directFraction := 1.0
+			if conceptHits > 0 {
+				directFraction = 1.0 - 0.35*conceptHits/float64(len(originals))
+				if directFraction < 0.4 {
+					directFraction = 0.4
+				}
+			}
+			score += 24.0 * coverage / float64(len(originals)) * directFraction
+			if coverage >= float64(len(originals))-0.01 {
+				score += 16.0 * directFraction
 			}
 		}
 		for _, syn := range synonyms {
@@ -301,9 +388,16 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			}
 		}
 		joined := strings.Join(originals, " ")
-		if joined != "" {
-			if strings.Contains(strings.ToLower(c.path), joined) || strings.Contains(strings.ToLower(c.summary), joined) || strings.Contains(strings.ToLower(c.intent), joined) {
+		if joined != "" && len(originals) > 1 {
+			lc := strings.ToLower
+			if strings.Contains(lc(c.path), joined) || strings.Contains(lc(c.summary), joined) || strings.Contains(lc(c.intent), joined) {
 				score += 3.0
+			}
+			// An exact phrase match in flag or example text is a strong
+			// signal: "follow redirects" is the documented description of
+			// curl --location even though neither word is in its summary.
+			if strings.Contains(lc(c.flags), joined) || strings.Contains(lc(c.examples), joined) {
+				score += 12.0
 			}
 		}
 		if len(pathTokens) == len(originals) {

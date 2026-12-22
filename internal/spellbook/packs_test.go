@@ -192,15 +192,134 @@ func TestOpenSourceRejectsUnsafeFileNames(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "packs.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m, fetch, err := spellbook.OpenSource(ctx, dir, nil)
+	if _, _, err := spellbook.OpenSource(ctx, dir, nil); err == nil {
+		t.Fatal("expected unsafe file name rejection while parsing the manifest")
+	}
+
+	// A colon, a leading dot, and a backslash are rejected too.
+	for _, bad := range []string{"a:b.db.gz", ".hidden.db.gz", `sub\\file.db.gz`, "a b.db.gz", ""} {
+		manifest := `{"schema_version":1,"generator_version":"1","packs":[{"tool":"git","file":"` + bad + `","sha256":"x","size":1}]}`
+		if err := os.WriteFile(filepath.Join(dir, "packs.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := spellbook.OpenSource(ctx, dir, nil); err == nil {
+			t.Errorf("manifest file name %q should be rejected", bad)
+		}
+	}
+}
+
+func TestValidateRejectsUnsafeToolIDsAndDuplicates(t *testing.T) {
+	dir := t.TempDir()
+	cases := []string{
+		`{"schema_version":1,"packs":[{"tool":"../evil","file":"a.db.gz","sha256":"x"}]}`,
+		`{"schema_version":1,"packs":[{"tool":"a/b","file":"a.db.gz","sha256":"x"}]}`,
+		`{"schema_version":1,"packs":[{"tool":"UP","file":"a.db.gz","sha256":"x"}]}`,
+		`{"schema_version":1,"packs":[{"tool":"git","file":"a.db.gz","sha256":""}]}`,
+		`{"schema_version":1,"packs":[{"tool":"git","file":"a.db.gz","sha256":"x"},{"tool":"git","file":"b.db.gz","sha256":"y"}]}`,
+		`{"schema_version":1,"bootstrap":["../bad"],"packs":[]}`,
+		`{"schema_version":99,"packs":[]}`,
+	}
+	for i, raw := range cases {
+		if err := os.WriteFile(filepath.Join(dir, "packs.json"), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := spellbook.OpenSource(context.Background(), dir, nil); err == nil {
+			t.Errorf("case %d: expected manifest validation error for %s", i, raw)
+		}
+	}
+}
+
+func TestInstallPackRejectsUnsafeToolID(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("SPELL_PACKS_DIR", filepath.Join(t.TempDir(), "packs"))
+	for _, id := range []string{"../evil", "a/b", "a:b", "..", "UP", ""} {
+		err := spellbook.InstallPack(ctx, spellbook.PackInfo{Tool: id, File: "x.db.gz", SHA256: "abc"}, []byte("data"))
+		if err == nil {
+			t.Errorf("InstallPack accepted unsafe tool id %q", id)
+		}
+	}
+	for _, id := range []string{"../evil", "a/b", "a:b", "..", "UP", ""} {
+		if _, err := spellbook.RemovePack(id); err == nil {
+			t.Errorf("RemovePack accepted unsafe tool id %q", id)
+		}
+	}
+}
+
+func TestRemovePackToleratesCorruptMetadata(t *testing.T) {
+	ctx := context.Background()
+	packsDir := filepath.Join(t.TempDir(), "packs")
+	t.Setenv("SPELL_PACKS_DIR", packsDir)
+	// Install a valid pack first, then corrupt its metadata.
+	src := writePackSource(t, "git")
+	manifest, fetch, err := spellbook.OpenSource(ctx, src, nil)
 	if err != nil {
-		t.Fatalf("OpenSource: %v", err)
+		t.Fatal(err)
 	}
-	if len(m.Packs) != 1 {
-		t.Fatalf("packs = %d", len(m.Packs))
+	info, _ := manifest.FindPack("git")
+	data, _ := fetch(info.File)
+	if err := spellbook.InstallPack(ctx, info, data); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := fetch(m.Packs[0].File); err == nil {
-		t.Fatal("expected unsafe file name rejection")
+	installed, err := spellbook.InstalledPacks()
+	if err != nil || len(installed) != 1 {
+		t.Fatalf("installed: %+v %v", installed, err)
+	}
+	dbFile := installed[0].FileName
+	if err := os.WriteFile(filepath.Join(packsDir, "git.json"), []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A corrupt metadata file must not break listing (it is skipped).
+	installed, err = spellbook.InstalledPacks()
+	if err != nil || len(installed) != 0 {
+		t.Fatalf("corrupt metadata should be skipped, got %+v %v", installed, err)
+	}
+	// RemovePack still cleans up metadata and the content-addressed database.
+	removed, err := spellbook.RemovePack("git")
+	if err != nil {
+		t.Fatalf("RemovePack with corrupt metadata: %v", err)
+	}
+	if !removed {
+		t.Log("removed=false (no files matched), checking cleanup anyway")
+	}
+	if _, err := os.Stat(filepath.Join(packsDir, "git.json")); err == nil {
+		t.Fatal("corrupt metadata should be removed")
+	}
+	if _, err := os.Stat(filepath.Join(packsDir, dbFile)); err == nil {
+		t.Fatal("database file should be removed with corrupt metadata")
+	}
+}
+
+func TestInstalledPacksSkipsTamperedDatabase(t *testing.T) {
+	ctx := context.Background()
+	packsDir := filepath.Join(t.TempDir(), "packs")
+	t.Setenv("SPELL_PACKS_DIR", packsDir)
+	src := writePackSource(t, "git")
+	manifest, fetch, err := spellbook.OpenSource(ctx, src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, _ := manifest.FindPack("git")
+	data, _ := fetch(info.File)
+	if err := spellbook.InstallPack(ctx, info, data); err != nil {
+		t.Fatal(err)
+	}
+	installed, _ := spellbook.InstalledPacks()
+	if len(installed) != 1 {
+		t.Fatalf("installed: %+v", installed)
+	}
+	// Tamper with the installed database file.
+	dbPath := filepath.Join(packsDir, installed[0].FileName)
+	raw, _ := os.ReadFile(dbPath)
+	raw[len(raw)/2] ^= 0xff
+	if err := os.WriteFile(dbPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	packs, err := spellbook.InstalledPacks()
+	if err != nil {
+		t.Fatalf("InstalledPacks with tampered db: %v", err)
+	}
+	if len(packs) != 0 {
+		t.Fatalf("tampered pack should be skipped, got %+v", packs)
 	}
 }
 

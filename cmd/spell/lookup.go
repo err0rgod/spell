@@ -42,6 +42,19 @@ func runLookup(ctx context.Context, lib *spellbook.Library, args []string, cfg *
 		return fmt.Errorf("load tools: %w", err)
 	}
 	names := display.ToolNameMap(tools)
+	// Resolve -t/--tool by id, name, or alias; the search engine filters on
+	// canonical tool IDs.
+	toolFilter := ""
+	if cfg.tool != "" {
+		t, err := catalog.Tool(ctx, cfg.tool)
+		if err != nil {
+			if errors.Is(err, spellbook.ErrNotFound) {
+				return &statusCoder{msg: fmt.Sprintf("tool %q is not installed or unknown. Run: spell list or spell add %s", cfg.tool, strings.ToLower(cfg.tool)), code: 1}
+			}
+			return fmt.Errorf("resolve tool filter: %w", err)
+		}
+		toolFilter = t.ID
+	}
 
 	// A leading token that resolves to a tool turns the rest into a command
 	// path lookup with a search fallback.
@@ -81,7 +94,7 @@ func runLookup(ctx context.Context, lib *spellbook.Library, args []string, cfg *
 		}
 	}
 	query := strings.Join(args, " ")
-	hits, err := eng.Search(ctx, query, search.Options{Tool: cfg.tool, Limit: cfg.limit})
+	hits, err := eng.Search(ctx, query, search.Options{Tool: toolFilter, Limit: cfg.limit})
 	if err != nil {
 		return fmt.Errorf("search: %w", err)
 	}

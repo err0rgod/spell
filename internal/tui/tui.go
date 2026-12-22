@@ -39,7 +39,7 @@ func Run(ctx context.Context, opts Options) error {
 		return errors.New("tui: store is required")
 	}
 	m := newModel(opts.Store, opts.Initial)
-	p := tea.NewProgram(m)
+	p := tea.NewProgram(m, tea.WithContext(ctx))
 	_, err := p.Run()
 	return err
 }
