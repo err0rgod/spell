@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"spell/internal/search"
 	"spell/internal/spellbook"
 )
 
@@ -70,7 +71,7 @@ func TestFlagTokenAndDisplay(t *testing.T) {
 }
 
 func TestHitLines(t *testing.T) {
-	hits := []Hit{{EntryID: "git:status", Tool: "git", Path: []string{"status"}, Summary: "Show status"}}
+	hits := []search.Hit{{EntryID: "git:status", Tool: "git", Path: []string{"status"}, Summary: "Show status"}}
 	lines := HitLines(hits, map[string]string{"git": "git"})
 	if len(lines) != 1 || !strings.Contains(lines[0], "1.") || !strings.Contains(lines[0], "git status") {
 		t.Fatalf("HitLines = %v", lines)
