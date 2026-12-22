@@ -1,0 +1,14 @@
+{
+  "id": "render",
+  "name": "render",
+  "summary": "Interact with resources on Render",
+  "version": "2.44.0",
+  "source_kind": "help",
+  "source_ref": "render --help captured from the local Render CLI v2.44.0",
+  "adapter_version": "1",
+  "command_count": 137,
+  "subcommand_aliases": {
+    "keyvalues": "kv",
+    "postgres": "pg"
+  }
+}
