@@ -1,0 +1,11 @@
+{
+  "id": "az",
+  "name": "az",
+  "summary": "Azure Command-Line Interface for managing Microsoft Azure resources.",
+  "version": "2.94.1",
+  "source_kind": "help",
+  "source_ref": "azure-cli 2.94.1 help output captured from the pinned local install",
+  "snapshot_date": "2026-12-22",
+  "adapter_version": "1",
+  "notes": "Captured from the pinned azure-cli install (override with SPELL_AZ_BIN). Coverage: root page, all top-level groups, and the pinned deep pages listed in plan.go; uncaptured commands surface as summary-only entries from parent group pages. Flag types stay empty where az help does not state whether an argument takes a value; bool is set only for the global no-value flags and descriptions that explicitly say so."
+}

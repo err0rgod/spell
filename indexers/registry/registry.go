@@ -4,6 +4,7 @@ package registry
 
 import (
 	"spell/indexers/awscli"
+	"spell/indexers/az"
 	"spell/indexers/cloudflare"
 	"spell/indexers/curl"
 	"spell/indexers/docker"
@@ -43,5 +44,6 @@ func Adapters() []spellbook.Adapter {
 		helm.New(),
 		stripe.New(),
 		rclone.New(),
+		az.New(),
 	}
 }
