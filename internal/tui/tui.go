@@ -65,8 +65,8 @@ func newModel(store spellbook.Catalog, initial string) *model {
 		store:  store,
 		engine: complete.New(store),
 		input:  initial,
-		cursor: len(initial),
 	}
+	m.cursor = len(m.input)
 	m.refresh()
 	return m
 }
@@ -76,8 +76,38 @@ func (m *model) Init() tea.Cmd {
 	return nil
 }
 
+// safeCursor clamps the cursor to the input bounds and moves it back to a
+// UTF-8 rune boundary when it points inside a multibyte rune.
+func (m *model) safeCursor() int {
+	c := m.cursor
+	if c < 0 {
+		c = 0
+	}
+	if c > len(m.input) {
+		c = len(m.input)
+	}
+	for c > 0 && c < len(m.input) && !utf8.RuneStart(m.input[c]) {
+		c--
+	}
+	return c
+}
+
+// clampSelection keeps the selected suggestion index within the current list.
+func (m *model) clampSelection() {
+	if m.sel < 0 || m.sel >= len(m.suggest) {
+		m.sel = 0
+	}
+}
+
 // refresh recomputes completion candidates for the current input and cursor.
 func (m *model) refresh() {
+	m.cursor = m.safeCursor()
+	if m.store == nil || m.engine == nil {
+		m.hintErr = "store is unavailable"
+		m.suggest = nil
+		m.sel = 0
+		return
+	}
 	s, err := m.engine.Suggest(context.Background(), m.input, m.cursor)
 	if err != nil {
 		m.hintErr = err.Error()
@@ -87,20 +117,24 @@ func (m *model) refresh() {
 	}
 	m.hintErr = ""
 	m.suggest = s
-	if m.sel >= len(m.suggest) {
-		m.sel = 0
-	}
+	m.clampSelection()
 }
 
 func prevRune(s string, i int) int {
 	if i <= 0 {
 		return 0
 	}
+	if i > len(s) {
+		i = len(s)
+	}
 	_, size := utf8.DecodeLastRuneInString(s[:i])
 	return i - size
 }
 
 func nextRune(s string, i int) int {
+	if i < 0 {
+		return 0
+	}
 	if i >= len(s) {
 		return len(s)
 	}
@@ -109,20 +143,36 @@ func nextRune(s string, i int) int {
 }
 
 func (m *model) insert(text string) {
+	if text == "" {
+		return
+	}
+	m.cursor = m.safeCursor()
 	m.input = m.input[:m.cursor] + text + m.input[m.cursor:]
 	m.cursor += len(text)
 	m.sel = 0
 	m.refresh()
 }
 
-func (m *model) accept() {
+// accept applies the selected suggestion and reports whether it was applied.
+// ReplaceStart and ReplaceEnd delimit the token to replace. A trailing space
+// is appended only when the replacement reaches the end of the line.
+func (m *model) accept() bool {
 	if len(m.suggest) == 0 || m.sel < 0 || m.sel >= len(m.suggest) {
-		return
+		return false
 	}
 	s := m.suggest[m.sel]
+	if s.Text == "" {
+		return false
+	}
 	start, end := s.ReplaceStart, s.ReplaceEnd
-	if start < 0 || end > len(m.input) || start > end {
-		return
+	if start < 0 || end < start || end > len(m.input) {
+		return false
+	}
+	if start < len(m.input) && !utf8.RuneStart(m.input[start]) {
+		return false
+	}
+	if end < len(m.input) && !utf8.RuneStart(m.input[end]) {
+		return false
 	}
 	next := m.input[:start] + s.Text + m.input[end:]
 	cur := start + len(s.Text)
@@ -134,15 +184,25 @@ func (m *model) accept() {
 	m.cursor = cur
 	m.sel = 0
 	m.refresh()
+	return true
 }
 
 func (m *model) deleteWord() {
+	m.cursor = m.safeCursor()
 	i := m.cursor
-	for i > 0 && m.input[i-1] == ' ' {
-		i--
+	for i > 0 {
+		r, size := utf8.DecodeLastRuneInString(m.input[:i])
+		if r != ' ' && r != '\t' {
+			break
+		}
+		i -= size
 	}
-	for i > 0 && m.input[i-1] != ' ' {
-		i = prevRune(m.input, i)
+	for i > 0 {
+		r, size := utf8.DecodeLastRuneInString(m.input[:i])
+		if r == ' ' || r == '\t' {
+			break
+		}
+		i -= size
 	}
 	m.input = m.input[:i] + m.input[m.cursor:]
 	m.cursor = i
@@ -151,10 +211,14 @@ func (m *model) deleteWord() {
 }
 
 func (m *model) submit() {
+	// Submitting dismisses completion state; results replace hints.
+	m.suggest = nil
+	m.sel = 0
+	m.hintErr = ""
 	line := strings.TrimSpace(m.input)
 	if line == "" {
 		m.results = nil
-		m.refresh()
+		m.histIdx = len(m.history)
 		return
 	}
 	if len(m.history) == 0 || m.history[len(m.history)-1] != line {
@@ -162,16 +226,18 @@ func (m *model) submit() {
 	}
 	m.histIdx = len(m.history)
 	m.results = m.lookup(line)
-	m.refresh()
 }
 
 func (m *model) loadTools() {
-	if m.tools != nil {
+	if m.toolName != nil {
 		return
 	}
 	tools, err := m.store.Tools(context.Background())
 	if err != nil {
 		return
+	}
+	if tools == nil {
+		tools = []spellbook.ToolInfo{}
 	}
 	m.tools = tools
 	m.toolName = display.ToolNameMap(tools)
@@ -179,6 +245,9 @@ func (m *model) loadTools() {
 
 func (m *model) lookup(line string) []string {
 	ctx := context.Background()
+	if m.store == nil {
+		return []string{"Lookup error: store is unavailable"}
+	}
 	m.loadTools()
 	fields := strings.Fields(line)
 	if len(fields) == 0 {
@@ -240,14 +309,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.accept()
 			return m, nil
 		case "right":
-			if len(m.suggest) > 0 {
-				m.accept()
-			} else if m.cursor < len(m.input) {
+			m.cursor = m.safeCursor()
+			if !m.accept() && m.cursor < len(m.input) {
 				m.cursor = nextRune(m.input, m.cursor)
 				m.refresh()
 			}
 			return m, nil
 		case "left":
+			m.cursor = m.safeCursor()
 			if m.cursor > 0 {
 				m.cursor = prevRune(m.input, m.cursor)
 				m.refresh()
@@ -274,9 +343,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.histIdx < len(m.history)-1 {
 				m.histIdx++
 				m.input = m.history[m.histIdx]
-			} else {
+			} else if m.histIdx < len(m.history) {
+				// Leaving the last history entry clears the line; pressing
+				// down with no history or already on the draft does nothing
+				// so typed input is preserved.
 				m.histIdx = len(m.history)
 				m.input = ""
+			} else {
+				return m, nil
 			}
 			m.cursor = len(m.input)
 			m.sel = 0
@@ -284,13 +358,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "home", "ctrl+a":
 			m.cursor = 0
+			m.sel = 0
 			m.refresh()
 			return m, nil
 		case "end", "ctrl+e":
 			m.cursor = len(m.input)
+			m.sel = 0
 			m.refresh()
 			return m, nil
 		case "backspace":
+			m.cursor = m.safeCursor()
 			if m.cursor > 0 {
 				p := prevRune(m.input, m.cursor)
 				m.input = m.input[:p] + m.input[m.cursor:]
@@ -300,6 +377,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "delete":
+			m.cursor = m.safeCursor()
 			if m.cursor < len(m.input) {
 				n := nextRune(m.input, m.cursor)
 				m.input = m.input[:m.cursor] + m.input[n:]
@@ -332,6 +410,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) renderInput() string {
+	m.cursor = m.safeCursor()
 	before := m.input[:m.cursor]
 	after := m.input[m.cursor:]
 	cursorChar := " "
@@ -350,7 +429,8 @@ func (m *model) renderInput() string {
 
 func (m *model) hint() string {
 	if m.hintErr != "" {
-		return hintStyle.Render("completion error: " + m.hintErr)
+		msg := truncate(oneLine(m.hintErr), 120)
+		return hintStyle.Render("completion error: " + msg)
 	}
 	if len(m.suggest) > 0 && m.sel >= 0 && m.sel < len(m.suggest) {
 		s := m.suggest[m.sel]
@@ -366,6 +446,14 @@ func (m *model) hint() string {
 	return hintStyle.Render("  Tab/Right accept | Up/Down cycle | Esc dismiss | Enter lookup | Ctrl+C exit")
 }
 
+func oneLine(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\t", " ")
+	return strings.TrimSpace(s)
+}
+
 func truncate(s string, max int) string {
 	if max <= 0 || utf8.RuneCountInString(s) <= max {
 		return s
@@ -377,7 +465,8 @@ func truncate(s string, max int) string {
 	return string(r[:max-3]) + "..."
 }
 
-// View implements tea.Model.
+// View implements tea.Model. When the window width is positive every line is
+// truncated to fit; zero or negative widths disable truncation.
 func (m *model) View() string {
 	lines := []string{
 		titleStyle.Render("Spell interactive mode"),
@@ -395,6 +484,12 @@ func (m *model) View() string {
 				l = truncate(l, m.width)
 			}
 			lines = append(lines, l)
+		}
+	}
+	if m.width > 0 {
+		fit := lipgloss.NewStyle().MaxWidth(m.width)
+		for i := range lines {
+			lines[i] = fit.Render(lines[i])
 		}
 	}
 	return strings.Join(lines, "\n") + "\n"
