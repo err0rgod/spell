@@ -26,7 +26,7 @@ var lexiconGroups = [][]string{
 	{"network", "dns", "domain", "domains", "record", "records", "zone", "zones", "hostname", "hostnames"},
 	{"build", "compile", "bundle", "package"},
 	{"test", "tests", "check", "verify", "validate", "lint"},
-	{"push", "upload", "sync", "transfer"},
+	{"push", "upload", "put", "sync", "transfer"},
 	{"pull", "download", "fetch", "clone", "copy"},
 	{"login", "signin", "authenticate", "auth"},
 	{"logout", "signout", "unlink"},

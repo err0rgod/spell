@@ -76,4 +76,18 @@ jobs:
       - name: Verify embedded bootstrap size
         run: |
           du -sk spellbookdata/bootstrap/*.db.gz
+          total=$(cat spellbookdata/bootstrap/*.db.gz | wc -c)
+          echo "embedded bootstrap bytes: $total"
+          # The embedded bootstrap packs must stay small so the binary stays
+          # lightweight; larger tools are installed on demand with "spell add".
+          test "$total" -lt 2097152
           test -f spellbookdata/packs.json
+          python3 - <<'PY'
+          import json
+          m = json.load(open("spellbookdata/packs.json"))
+          assert m["schema_version"] == 1, m["schema_version"]
+          assert set(m["bootstrap"]) == {"git", "curl"}, m["bootstrap"]
+          tools = [p["tool"] for p in m["packs"]]
+          assert len(tools) == len(set(tools)) == 19, tools
+          print("manifest ok:", len(tools), "packs, bootstrap", m["bootstrap"])
+          PY

@@ -475,9 +475,10 @@ func (s *Server) handleAPISearch(w http.ResponseWriter, r *http.Request) {
 	}
 	toolFilter := strings.TrimSpace(r.URL.Query().Get("tool"))
 	if toolFilter != "" {
+		// Unknown tool filters are a client error.
 		tool, err := s.store.Tool(ctx, toolFilter)
 		if err != nil {
-			writeJSON(w, http.StatusOK, map[string]any{"query": q, "hits": []apiHit{}})
+			writeJSONError(w, http.StatusBadRequest, "unknown tool filter: "+toolFilter)
 			return
 		}
 		toolFilter = tool.ID

@@ -195,23 +195,41 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 	if candidateLimit > 600 {
 		candidateLimit = 600
 	}
-	// Search candidate limits are per database. The overall pool is bounded
-	// to roughly candidateLimit plus a small per-pack floor so installing
-	// many packs stays fast.
+	// Candidate limits are per database. Each pack contributes a healthy
+	// floor (so a large pack cannot crowd out an exact match in a small
+	// pack) while the overall pool stays bounded for many packs.
 	perDB := candidateLimit
 	if len(e.dbs) > 1 {
 		perDB = candidateLimit / len(e.dbs)
-		if perDB < 8 {
-			perDB = 8
+		if perDB < 60 {
+			perDB = 60
 		}
 	}
+	const maxTotalCandidates = 1500
 	var candidates []candidate
 	for _, db := range e.dbs {
 		cs, err := searchCandidates(ctx, db, match, tool, perDB)
 		if err != nil {
 			return nil, err
 		}
+		// BM25 scores are not comparable across separate databases (each
+		// has its own document count and IDF). Replace the raw value with a
+		// rank-based weight inside this pack so the deterministic rescoring
+		// below decides the cross-pack ranking.
+		for i := range cs {
+			rank := 0
+			for j := range cs {
+				if cs[j].base > cs[i].base || (cs[j].base == cs[i].base && cs[j].id < cs[i].id) {
+					rank++
+				}
+			}
+			cs[i].base = 1.0 / (1.0 + 0.15*float64(rank))
+		}
 		candidates = append(candidates, cs...)
+		if len(candidates) >= maxTotalCandidates {
+			candidates = candidates[:maxTotalCandidates]
+			break
+		}
 	}
 
 	synonyms := make([]string, 0)
@@ -220,6 +238,11 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			synonyms = append(synonyms, t.text)
 		}
 	}
+
+	// Load the vocabulary so query tokens can be weighted by how specific
+	// they are across the installed packs. A failure here is not fatal:
+	// scoring falls back to unweighted coverage.
+	_ = e.LoadVocab(ctx)
 
 	hits := make([]Hit, 0, len(candidates))
 	for _, c := range candidates {
@@ -231,22 +254,34 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 		flagsSet := toSet(textutil.Tokenize(c.flags))
 		explanationSet := toSet(textutil.Tokenize(c.explanation))
 		examplesSet := toSet(textutil.Tokenize(c.examples))
-		score := c.base
+		score := c.base * 2.5
 		matched := make([]string, 0, len(originals))
-		// coverage is a weighted sum: an exact path, tool, intent, or concept
-		// match counts as a full match, while a summary, flag, explanation,
-		// or example match counts as a half match. This keeps a command whose
-		// path expresses the requested action (for example git reset for
-		// "undo last commit") above an unrelated command that merely
-		// mentions one word of the query in its summary.
+		// coverage is a weighted sum over query tokens: an exact path, tool,
+		// intent, or concept match counts as a full match, while summary,
+		// flag, explanation, and example matches count less. Specialized
+		// path tokens (those that only a handful of entries use) are worth
+		// more than generic tokens such as "create", "list", "show", so an
+		// exact concept match in a small pack (gh pr create for "create pull
+		// request") beats a long AWS command that merely shares generic
+		// path words.
 		coverage := 0.0
-		// conceptHits counts query tokens covered only indirectly through
-		// the intent lexicon (for example "redirects" matching a summary
-		// that says "follow redirects" via the redirect/routing lexicon
-		// group). Each concept hit adds a smaller bonus than a direct
-		// match so exact wording still wins on ties.
+		totalWeight := 0.0
 		conceptHits := 0.0
 		for _, tok := range originals {
+			tokWeight := 1.0
+			if df, ok := e.vocabDF(tok); ok && df > 0 {
+				switch {
+				case df <= 3:
+					tokWeight = 1.6
+				case df <= 12:
+					tokWeight = 1.3
+				case df >= 80:
+					tokWeight = 0.55
+				case df >= 30:
+					tokWeight = 0.75
+				}
+			}
+			totalWeight += tokWeight
 			best := 0.0
 			strong := false
 			if _, ok := pathSet[tok]; ok {
@@ -280,15 +315,17 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			if !strong {
 				direct := false
 				if _, ok := summarySet[tok]; ok {
-					score += 2.0
-					if best < 0.5 {
-						best = 0.5
+					// The summary is the human description of the command, so
+					// an exact word there is a strong signal.
+					score += 4.0
+					if best < 0.85 {
+						best = 0.85
 					}
 					direct = true
 				} else if len(tok) >= 4 && hasPrefixToken(summarySet, tok) {
 					score += 0.5
-					if best < 0.4 {
-						best = 0.4
+					if best < 0.6 {
+						best = 0.6
 					}
 					direct = true
 				}
@@ -313,11 +350,9 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 				}
 				// Concept matches: if the query token maps through the intent
 				// lexicon to a word in this command's path, intent, or
-				// summary, treat the token as covered. The direct summary
-				// match above wins when the summary already contains the
-				// query word; the concept path adds a smaller bonus so
-				// "undo" reaches reset, revert, or amend even when the
-				// command never says "undo".
+				// summary, treat the token as covered. This is what lets
+				// "undo" reach reset, revert, or amend even when the command
+				// never says "undo".
 				if !direct {
 					for _, syn := range lexicon[tok] {
 						if _, isStop := stopTokens[syn]; isStop {
@@ -331,10 +366,26 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 							conceptHits += 1.0
 							break
 						}
+						if hasPrefixToken(pathSet, syn) && len(syn) >= 3 {
+							score += 4.0
+							if best < 0.62 {
+								best = 0.62
+							}
+							conceptHits += 1.0
+							break
+						}
 						if _, ok := intentSet[syn]; ok {
 							score += 3.5
 							if best < 0.6 {
 								best = 0.6
+							}
+							conceptHits += 1.0
+							break
+						}
+						if hasPrefixToken(intentSet, syn) && len(syn) >= 3 {
+							score += 3.0
+							if best < 0.55 {
+								best = 0.55
 							}
 							conceptHits += 1.0
 							break
@@ -353,9 +404,9 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			if best > 0 {
 				matched = append(matched, tok)
 			}
-			coverage += best
+			coverage += best * tokWeight
 		}
-		if len(originals) > 0 {
+		if len(originals) > 0 && totalWeight > 0 {
 			// Reward covering every query token much more than covering a
 			// subset, so a command that matches all words beats one that
 			// matches one word plus several loose synonyms. Concept-only
@@ -363,14 +414,21 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			// on every word wins on ties.
 			directFraction := 1.0
 			if conceptHits > 0 {
-				directFraction = 1.0 - 0.35*conceptHits/float64(len(originals))
-				if directFraction < 0.4 {
-					directFraction = 0.4
+				directFraction = 1.0 - 0.3*conceptHits/float64(len(originals))
+				if directFraction < 0.45 {
+					directFraction = 0.45
 				}
 			}
-			score += 24.0 * coverage / float64(len(originals)) * directFraction
-			if coverage >= float64(len(originals))-0.01 {
-				score += 16.0 * directFraction
+			frac := coverage / totalWeight
+			// Square the coverage so partial matches fall away quickly, and
+			// make matching every query word worth substantially more than
+			// matching most of them.
+			score += 55.0 * frac * frac * directFraction
+			if frac >= 0.82 {
+				score += 68.0 * frac * frac * directFraction
+			}
+			if frac >= 0.999 {
+				score += 40.0 * directFraction
 			}
 		}
 		for _, syn := range synonyms {
@@ -399,6 +457,73 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			if strings.Contains(lc(c.flags), joined) || strings.Contains(lc(c.examples), joined) {
 				score += 12.0
 			}
+			// Reward contiguous query bigrams. "create pull request" contains
+			// the bigram "pull request", which appears verbatim in the gh pr
+			// create summary, while an AWS command that merely has "create"
+			// and "request" as separate path words shares no user bigram.
+			phraseBonus := 0.0
+			for i := 0; i+1 < len(originals); i++ {
+				pair := originals[i] + " " + originals[i+1]
+				text := lc(c.path) + " | " + lc(c.summary) + " | " + lc(c.intent)
+				if strings.Contains(text, pair) {
+					phraseBonus += 7.0
+				}
+			}
+			// Also count bigrams spread across hyphenated path words, where
+			// textutil tokenizes "pull-request" into two adjacent tokens.
+			for i := 0; i+1 < len(pathTokens); i++ {
+				pair := pathTokens[i] + " " + pathTokens[i+1]
+				for j := 0; j+1 < len(originals); j++ {
+					if originals[j]+" "+originals[j+1] == pair {
+						phraseBonus += 2.0
+					}
+				}
+			}
+			if phraseBonus > 18.0 {
+				phraseBonus = 18.0
+			}
+			score += phraseBonus
+		}
+		// Path coverage: how much of the command path the query explains.
+		// One-word paths that match the request (git commit for "undo last
+		// commit", terraform plan for "plan infrastructure changes") beat
+		// long paths that happen to share a single generic word (an AWS
+		// describe-training-plan-extension-history for "plan ...").
+		if len(pathTokens) > 0 {
+			coveredPath := 0
+			wantDirect := toSet(originals)
+			wantConcept := toSet(synonyms)
+			for _, pt := range pathTokens {
+				if _, ok := wantDirect[pt]; ok {
+					coveredPath++
+					continue
+				}
+				if _, ok := wantConcept[pt]; ok {
+					coveredPath++
+					continue
+				}
+				// Prefix and concept-prefix coverage for path words.
+				matchedWord := false
+				for _, tok := range originals {
+					if len(tok) >= 3 && strings.HasPrefix(pt, tok) {
+						matchedWord = true
+						break
+					}
+					for _, syn := range lexicon[tok] {
+						if syn == pt {
+							matchedWord = true
+							break
+						}
+					}
+					if matchedWord {
+						break
+					}
+				}
+				if matchedWord {
+					coveredPath++
+				}
+			}
+			score += 14.0 * float64(coveredPath) / float64(len(pathTokens))
 		}
 		if len(pathTokens) == len(originals) {
 			same := true
@@ -496,6 +621,36 @@ func hasPrefixToken(set map[string]struct{}, prefix string) bool {
 		}
 	}
 	return false
+}
+
+// DF returns the summed document frequency of term across every database, or
+// zero when the term is unknown. It is used by diagnostics and tests.
+func (e *Engine) DF(term string) int {
+	df, _ := e.vocabDF(term)
+	return df
+}
+
+// vocabDF returns the summed document frequency of term across every
+// database. It lazily loads the vocabulary and is safe for concurrent use.
+// When the vocabulary is not loaded yet, for example because LoadVocab has
+// not been called, it returns false so scoring falls back to unweighted
+// coverage.
+func (e *Engine) vocabDF(term string) (int, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.vocabLoaded {
+		return 0, false
+	}
+	df, ok := e.vocab[term]
+	return df, ok
+}
+
+// LoadVocab loads the combined vocabulary up front. Multi-pack search calls
+// it before scoring so rare versus generic query tokens can be weighted by
+// document frequency.
+func (e *Engine) LoadVocab(ctx context.Context) error {
+	_, err := e.loadVocab(ctx)
+	return err
 }
 
 // loadVocab lazily loads the vocabulary across every database for typo
