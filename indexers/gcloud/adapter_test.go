@@ -39,6 +39,9 @@ func hasFlag(e spellbook.Entry, name string) (spellbook.Flag, bool) {
 // TestIndex exercises the committed fixtures end to end: offline indexing,
 // validation, metadata, wide flags, and representative entries.
 func TestIndex(t *testing.T) {
+	if _, err := os.Stat(filepath.Join(fixtureDir, "meta.json")); err != nil {
+		t.Skip("gcloud fixtures are not captured yet; run SPELL_REFRESH_GCLOUD=1 go test ./indexers/gcloud -run TestManualRefresh")
+	}
 	a := New()
 	if a.ID() != "gcloud" {
 		t.Fatalf("ID() = %q, want gcloud", a.ID())
@@ -152,6 +155,9 @@ func TestIndex(t *testing.T) {
 // TestIndexDeterministic verifies Index produces identical results across
 // repeated runs.
 func TestIndexDeterministic(t *testing.T) {
+	if _, err := os.Stat(filepath.Join(fixtureDir, "meta.json")); err != nil {
+		t.Skip("gcloud fixtures are not captured yet")
+	}
 	a := New()
 	first, err := a.Index(context.Background(), fixtureDir)
 	if err != nil {
