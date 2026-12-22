@@ -23,8 +23,8 @@ type Message struct {
 // sends the chat messages and returns the assistant content. Implementations
 // must bound network calls by ctx and must not leak credentials in errors.
 //
-// *Client implements Completer for direct provider access. A future
-// server-hosted cast proxy can implement the same interface.
+// *Client implements Completer for direct provider access and *ServerClient
+// implements it for a server-hosted cast proxy.
 type Completer interface {
 	Complete(ctx context.Context, messages []Message) (string, error)
 }
@@ -34,6 +34,14 @@ type Completer interface {
 // records the name in Result.Model.
 type ModelNamer interface {
 	ModelName() string
+}
+
+// GoalCompleter is an optional interface implemented by a Completer that wants
+// the goal passed separately from the rendered prompt. The server cast proxy
+// needs the bare goal for its request body. When a Completer implements both
+// Completer and GoalCompleter, Agent.Propose calls CompleteGoal.
+type GoalCompleter interface {
+	CompleteGoal(ctx context.Context, goal string, messages []Message) (string, error)
 }
 
 // Client calls an OpenAI-compatible chat completions endpoint. It is the only

@@ -148,7 +148,12 @@ func (a *Agent) Propose(ctx context.Context, goal string) (Result, error) {
 	sortContext(retrieved)
 
 	messages := buildMessages(goal, retrieved, budget)
-	content, err := a.Client.Complete(ctx, messages)
+	var content string
+	if gc, ok := a.Client.(GoalCompleter); ok {
+		content, err = gc.CompleteGoal(ctx, goal, messages)
+	} else {
+		content, err = a.Client.Complete(ctx, messages)
+	}
 	if err != nil {
 		return res, fmt.Errorf("cast: %w", err)
 	}

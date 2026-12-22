@@ -26,6 +26,9 @@ Usage:
   spell                      interactive mode with inline autocomplete
   spell "undo last commit"   deterministic search
   spell git commit --amend   command lookup (tool tokens are detected)
+  spell tool <tool>          tool overview: groups and commands
+  spell complete --line L --cursor N
+                             token-aware command-line completion
   spell cast "goal" [-r]     grounded agent: propose (and optionally run)
 
 Tool packs:
@@ -43,15 +46,30 @@ Flags:
                  allow destructive commands together with --yes
   -t, --tool ID  restrict search to one tool (id, name, or alias)
   -n, --limit N  number of search results (default 10)
-      --json     print search results as JSON
+      --json     print machine-readable JSON (list, search, lookup, tool,
+                 complete, cast); cannot be combined with --run for cast
+      --line L   command line to complete (for complete)
+      --cursor N byte cursor offset into --line (default: end of line)
       --source URL  pack source for add/update (default: GitHub release assets,
                  override with SPELL_PACKS_URL)
       --version  print version and exit
   -h, --help     print this help
 
+"tool" and "complete" are reserved spell subcommands. "spell tool <tool>" is
+treated as the tool overview only when <tool> resolves to an installed tool
+id, name, or alias; otherwise the line is handled as a normal lookup or
+search. A tool with the literal id "tool" or "complete" cannot be addressed
+directly as a command; filter search with -t instead.
+
+For lookups, a trailing --json after the command path (spell gh pr create
+--json) is accepted as a spell flag. With --json, exact lookups print one
+entry object, searches print an array of hits, and errors print {"error": ...}.
+
 Bootstrap packs (git and curl) are embedded in the binary. Run "spell add" to
-download larger tool packs on demand. Cast requires an API key in
-TOKENHARBOR_API_KEY or SPELL_LLM_API_KEY; everything else works offline.
+download larger tool packs on demand. Cast needs TOKENHARBOR_API_KEY or
+SPELL_LLM_API_KEY in direct mode; set SPELL_CAST_MODE=server and
+SPELL_CAST_SERVER_URL (with optional SPELL_CAST_TOKEN) to use a cast proxy.
+Everything else works offline.
 `
 
 // version is the CLI version string. It is a variable so release builds can
@@ -80,8 +98,19 @@ func (e *castDisabledError) Error() string { return e.err.Error() }
 // Unwrap supports errors.Is/As.
 func (e *castDisabledError) Unwrap() error { return e.err }
 
+// silentError carries an exit status for an error that was already reported
+// on stdout as JSON. main exits without printing anything to stderr.
+type silentError struct{ code int }
+
+// Error implements error.
+func (e *silentError) Error() string { return "spell: error already reported" }
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		var se *silentError
+		if errors.As(err, &se) {
+			os.Exit(se.code)
+		}
 		var ec *exitCoder
 		if errors.As(err, &ec) {
 			fmt.Fprintln(os.Stderr, "spell:", ec.err)
@@ -112,6 +141,9 @@ type cliConfig struct {
 	limit            int
 	jsonOut          bool
 	source           string
+	line             string
+	lineProvided     bool
+	cursor           int
 	showVersion      bool
 	helpFlag         bool
 	helpRequested    bool
@@ -123,14 +155,19 @@ var flagArity = map[string]bool{
 	"a": true, "cast": true, "r": true, "run": true,
 	"yes": true, "allow-destructive": true,
 	"t": false, "tool": false, "n": false, "limit": false,
-	"json": true, "source": false, "version": true,
-	"h": true, "help": true,
+	"json": true, "source": false, "line": false, "cursor": false,
+	"version": true, "h": true, "help": true,
 }
 
 // reservedWords are spell's own subcommands; flags after them are spell flags.
+// "tool" and "complete" are reserved: a tool whose id/name/alias equals either
+// word cannot be invoked as a command by that word, but remains searchable
+// with -t. "spell tool <tool>" is only treated as the tool overview when
+// <tool> resolves to an installed tool.
 var reservedWords = map[string]bool{
 	"cast": true, "help": true, "version": true,
 	"list": true, "add": true, "remove": true, "rm": true, "update": true,
+	"tool": true, "complete": true,
 }
 
 // splitFlags separates spell flag tokens from positional tokens. Go's flag
@@ -140,6 +177,9 @@ var reservedWords = map[string]bool{
 //   - after a reserved word (cast, list, add, ...) spell flags continue
 //   - after a known tool token everything is passed through verbatim so
 //     `spell git commit --amend` reaches the tool parser
+//   - a tool token after the reserved "tool" or "complete" subcommand is an
+//     argument to that subcommand, not a tool invocation, so flags stay spell
+//     flags: `spell tool gh --json` and `spell complete --line ...` work
 //   - after a quoted multi-word query spell flags continue, so
 //     `spell "undo last commit" -n 3` works
 //
@@ -148,6 +188,7 @@ var reservedWords = map[string]bool{
 // mode; they never reach the flag set.
 func splitFlags(args []string, knownTools map[string]bool, strict bool) (flags []string, positionals []string, err error) {
 	passthrough := false
+	firstPositional := ""
 	i := 0
 	for i < len(args) {
 		tok := args[i]
@@ -160,8 +201,11 @@ func splitFlags(args []string, knownTools map[string]bool, strict bool) (flags [
 				switch {
 				case reservedWords[tok]:
 					// Stay in flag mode for spell's own subcommands.
-				case knownTools[strings.ToLower(tok)]:
+				case knownTools[strings.ToLower(tok)] && firstPositional != "tool" && firstPositional != "complete":
 					passthrough = true
+				}
+				if firstPositional == "" {
+					firstPositional = tok
 				}
 			}
 			positionals = append(positionals, tok)
@@ -208,8 +252,10 @@ func addFlagVars(fs *flag.FlagSet, cfg *cliConfig) {
 	fs.StringVar(&cfg.tool, "tool", "", "restrict search to one tool")
 	fs.IntVar(&cfg.limit, "n", 10, "number of search results")
 	fs.IntVar(&cfg.limit, "limit", 10, "number of search results")
-	fs.BoolVar(&cfg.jsonOut, "json", false, "print search results as JSON")
+	fs.BoolVar(&cfg.jsonOut, "json", false, "print machine-readable JSON output")
 	fs.StringVar(&cfg.source, "source", "", "pack source for add and update")
+	fs.StringVar(&cfg.line, "line", "", "command line to complete (complete subcommand)")
+	fs.IntVar(&cfg.cursor, "cursor", -1, "byte cursor offset into --line (complete subcommand)")
 	fs.BoolVar(&cfg.showVersion, "version", false, "print version")
 	fs.BoolVar(&cfg.helpFlag, "h", false, "print help")
 	fs.BoolVar(&cfg.helpFlag, "help", false, "print help")
@@ -230,6 +276,11 @@ func parseArgsStage(args []string, knownTools map[string]bool, strict bool) (*cl
 	if err := fs.Parse(flagArgs); err != nil {
 		return nil, fmt.Errorf("invalid flags: %w", err)
 	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "line" {
+			cfg.lineProvided = true
+		}
+	})
 	cfg.helpRequested = cfg.helpFlag
 	cfg.rest = append(fs.Args(), positionals...)
 	return cfg, nil
@@ -304,9 +355,16 @@ func run(args []string) error {
 	rest := cfg.rest
 	switch {
 	case cfg.cast:
-		return runCast(ctx, lib, rest, cfg)
+		return runCast(ctx, lib, rest, cfg, os.Stdout)
 	case len(rest) > 0 && rest[0] == "cast":
-		return runCast(ctx, lib, rest[1:], cfg)
+		return runCast(ctx, lib, rest[1:], cfg, os.Stdout)
+	case len(rest) > 0 && rest[0] == "complete":
+		return runComplete(ctx, lib, cfg, os.Stdout)
+	case len(rest) > 0 && rest[0] == "tool":
+		if handled, err := maybeRunToolCommand(ctx, lib, rest, cfg, os.Stdout); handled {
+			return err
+		}
+		return runLookup(ctx, lib, rest, cfg, os.Stdout)
 	case len(rest) == 0:
 		if len(lib.Stores()) == 0 {
 			return errNoTool
@@ -316,7 +374,7 @@ func run(args []string) error {
 		fmt.Print(usageLines)
 		return nil
 	default:
-		return runLookup(ctx, lib, rest, cfg)
+		return runLookup(ctx, lib, rest, cfg, os.Stdout)
 	}
 }
 
