@@ -19,11 +19,36 @@ type Message struct {
 	Content string `json:"content"`
 }
 
+// Completer is the pluggable LLM backend used by the cast agent. Complete
+// sends the chat messages and returns the assistant content. Implementations
+// must bound network calls by ctx and must not leak credentials in errors.
+//
+// *Client implements Completer for direct provider access. A future
+// server-hosted cast proxy can implement the same interface.
+type Completer interface {
+	Complete(ctx context.Context, messages []Message) (string, error)
+}
+
+// ModelNamer is an optional interface implemented by a Completer that can
+// report which model it uses. When a Completer implements it, Agent.Propose
+// records the name in Result.Model.
+type ModelNamer interface {
+	ModelName() string
+}
+
 // Client calls an OpenAI-compatible chat completions endpoint. It is the only
-// network client in the cast path.
+// network client in the cast path when using direct mode.
 type Client struct {
 	provider config.Provider
 	http     *http.Client
+}
+
+// ModelName returns the configured provider model. It satisfies ModelNamer.
+func (c *Client) ModelName() string {
+	if c == nil {
+		return ""
+	}
+	return c.provider.Model
 }
 
 // NewClient creates a provider client from resolved configuration.
