@@ -195,9 +195,18 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 	if candidateLimit > 600 {
 		candidateLimit = 600
 	}
+	// Search candidate limits below are per database. The candidate pool for
+	// rescoring is bounded as a whole so installing many packs stays fast.
+	perDB := candidateLimit
+	if len(e.dbs) > 1 {
+		perDB = candidateLimit / len(e.dbs)
+		if perDB < 40 {
+			perDB = 40
+		}
+	}
 	var candidates []candidate
 	for _, db := range e.dbs {
-		cs, err := searchCandidates(ctx, db, match, tool, candidateLimit)
+		cs, err := searchCandidates(ctx, db, match, tool, perDB)
 		if err != nil {
 			return nil, err
 		}

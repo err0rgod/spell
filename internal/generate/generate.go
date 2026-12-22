@@ -29,15 +29,16 @@ var BootstrapTools = []string{"git", "curl"}
 // packInfo is the manifest entry shape written to spellbookdata/packs.json.
 // It mirrors spellbook.PackInfo and adds generation provenance.
 type packInfo struct {
-	Tool      string `json:"tool"`
-	Name      string `json:"name"`
-	Version   string `json:"version"`
-	Entries   int    `json:"entries"`
-	File      string `json:"file"`
-	Size      int64  `json:"size"`
-	SHA256    string `json:"sha256"`
-	Digest    string `json:"digest"`
-	Bootstrap bool   `json:"bootstrap,omitempty"`
+	Tool      string   `json:"tool"`
+	Name      string   `json:"name"`
+	Aliases   []string `json:"aliases,omitempty"`
+	Version   string   `json:"version"`
+	Entries   int      `json:"entries"`
+	File      string   `json:"file"`
+	Size      int64    `json:"size"`
+	SHA256    string   `json:"sha256"`
+	Digest    string   `json:"digest"`
+	Bootstrap bool     `json:"bootstrap,omitempty"`
 }
 
 // manifestFile is the on-disk and embedded packs.json shape.
@@ -309,7 +310,7 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 			}
 		}
 		info := packInfo{
-			Tool: id, Name: tr.Tool.Name, Version: tr.Tool.Version, Entries: len(tr.Entries),
+			Tool: id, Name: tr.Tool.Name, Aliases: append([]string(nil), tr.Tool.Aliases...), Version: tr.Tool.Version, Entries: len(tr.Entries),
 			File: fileName, Size: int64(len(gzBytes)), SHA256: sha256Hex(gzBytes), Digest: digest,
 			Bootstrap: bootstrap[id],
 		}

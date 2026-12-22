@@ -69,11 +69,13 @@ func runLookup(ctx context.Context, lib *spellbook.Library, args []string, cfg *
 			}
 			return printHits(hits, names, cfg)
 		}
-		// The user explicitly addressed a tool that is not installed. Point
-		// them at the pack instead of running a fuzzy search.
-		if isPlausibleToolName(args[0]) {
+		// The user explicitly addressed a known pack that is not installed.
+		// Only suggest the install command when the token names a pack in
+		// the embedded manifest; otherwise treat the line as a natural
+		// language query (for example `spell undo last commit`).
+		if packTool, ok := availablePackFor(args[0]); ok {
 			return &statusCoder{
-				msg:  fmt.Sprintf("tool %q is not installed. Run: spell add %s", args[0], strings.ToLower(args[0])),
+				msg:  fmt.Sprintf("tool %q is not installed. Run: spell add %s", args[0], packTool),
 				code: 1,
 			}
 		}
@@ -91,19 +93,32 @@ func runLookup(ctx context.Context, lib *spellbook.Library, args []string, cfg *
 	return printHits(hits, names, cfg)
 }
 
-// isPlausibleToolName reports whether a leading token looks like a CLI tool
-// name (single word with no spaces, not a quoted natural-language phrase).
-func isPlausibleToolName(tok string) bool {
-	if tok == "" || strings.ContainsAny(tok, " \t\"'") {
-		return false
+// availablePackFor reports whether tok names a pack listed in the embedded
+// manifest, returning its canonical tool ID. It lets the CLI tell the user to
+// install a known tool while never misclassifying a natural language query as
+// an uninstalled tool.
+func availablePackFor(tok string) (string, bool) {
+	key := strings.ToLower(strings.TrimSpace(tok))
+	if key == "" {
+		return "", false
 	}
-	for _, r := range tok {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
-			continue
+	manifest, err := spellbook.EmbeddedManifest()
+	if err != nil {
+		return "", false
+	}
+	for _, p := range manifest.Packs {
+		if strings.ToLower(p.Tool) == key || (p.Name != "" && strings.ToLower(p.Name) == key) {
+			return p.Tool, true
 		}
-		return false
 	}
-	return true
+	for _, p := range manifest.Packs {
+		for _, a := range p.Aliases {
+			if strings.ToLower(a) == key {
+				return p.Tool, true
+			}
+		}
+	}
+	return "", false
 }
 
 func printAnatomy(entry *spellbook.Entry, tool *spellbook.ToolInfo) {

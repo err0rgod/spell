@@ -12,8 +12,8 @@
       "version": "1.44.18",
       "entries": 5756,
       "file": "awscli.db.gz",
-      "size": 7385472,
-      "sha256": "9f8dc0f466b6c65449bc9fe36732945fe957ac6a3823a9a2d899e008c79706d6",
+      "size": 7385471,
+      "sha256": "fb6f402c55aab2de702f6b611aa2d9ba1cb1436ef5afbb8fb2b69d32f79bc6f5",
       "digest": "0f8297fe7784a9585774c705f09fe7a8d1df86f93c9203bf8d56c2c319916d9a"
     },
     {
@@ -29,11 +29,14 @@
     {
       "tool": "cloudflare",
       "name": "cloudflare",
+      "aliases": [
+        "cf"
+      ],
       "version": "1.0.0-rc.7",
       "entries": 800,
       "file": "cloudflare.db.gz",
-      "size": 702164,
-      "sha256": "f4cb591830719149ce930d55ddcf83e8c5a0b4f913bd924a53cad6777a2c467c",
+      "size": 702165,
+      "sha256": "63f4e5ae0fa5eaae5b827e785885a491ba47815c18dc5cd4a0ed262a03c0920e",
       "digest": "1bcf1082d4430df1c457fdbd31e6d1923dd00dcd0c7c07b1ad150c6dbd3727a0"
     },
     {
@@ -42,8 +45,8 @@
       "version": "8.23.0",
       "entries": 1,
       "file": "curl.db.gz",
-      "size": 44905,
-      "sha256": "11bd31b1be64611ae8d39c03654ae051b9ead9d7bd3184cc69c1f8cb2b416b84",
+      "size": 44906,
+      "sha256": "224b2a4e263c57bf443526169939ed1e535ad5a698c768be0b66558511a88d10",
       "digest": "5558825773b4d2bc88414758b9aa0d4e2537eff8ae567d77a9d896a1b0074db1",
       "bootstrap": true
     },
@@ -60,6 +63,9 @@
     {
       "tool": "flyctl",
       "name": "flyctl",
+      "aliases": [
+        "fly"
+      ],
       "version": "0.5.39",
       "entries": 289,
       "file": "flyctl.db.gz",
@@ -73,8 +79,8 @@
       "version": "docs-2026-12-22",
       "entries": 893,
       "file": "gcloud.db.gz",
-      "size": 927067,
-      "sha256": "801598844a2e64ccce71f39074562955cdd7e83218a8da0f9f02ebd462cbcf8f",
+      "size": 927063,
+      "sha256": "323a6ec56654583d6b73082693ded83df082fe4181ba18fde55eb414350c1dff",
       "digest": "a0b944dc564a85b67ba7295a03227ebf831a7ee8ca72d22bcff12ed72efd43f3"
     },
     {
@@ -84,7 +90,7 @@
       "entries": 244,
       "file": "gh.db.gz",
       "size": 339164,
-      "sha256": "3b18e3989eb35762e50c2b07a7bf4ad2b9d2444380f364e2f0f34715608b57a8",
+      "sha256": "ae6a71732b9940305b0caca9510d969e8b95e1c2cd0c8932d545b14a09e4a5fd",
       "digest": "5c0c7e5470f2b1cf4105bf6cc92777c31ce9adcca2f39bb6a1aaac3b8d3ce136"
     },
     {
@@ -93,8 +99,8 @@
       "version": "2.56.1.windows.2",
       "entries": 165,
       "file": "git.db.gz",
-      "size": 293465,
-      "sha256": "3ace824bdc1773e6ee003deeeab7cd141e9d1f496b6284ab48e4e8c27a495251",
+      "size": 293466,
+      "sha256": "dee47a3e6e7c8e7f3032c066ca8974ce8421c3a0db1174911663ab6be000c9b1",
       "digest": "5ca921449023b971a6ce416fbb55986cedd7efad884a70b70c4a1d8e3f8c3c56",
       "bootstrap": true
     },
@@ -114,13 +120,16 @@
       "version": "1.36.1",
       "entries": 109,
       "file": "kubectl.db.gz",
-      "size": 251567,
-      "sha256": "f2212262a9e6fc609398538d1beaa5da391c4c2330e0028862411e7aa93959b2",
+      "size": 251568,
+      "sha256": "f13799c7e11442ec4cf7935cd321402ca321523090c549ba59b2108b20834985",
       "digest": "2b0ea4df67d09f6bd8d3e0384bbd04e0276a72c7d7ba7e5f1d1735d3952bbf31"
     },
     {
       "tool": "netlify",
       "name": "netlify",
+      "aliases": [
+        "ntl"
+      ],
       "version": "27.33.0",
       "entries": 72,
       "file": "netlify.db.gz",
@@ -134,8 +143,8 @@
       "version": "5.91.2",
       "entries": 334,
       "file": "railway.db.gz",
-      "size": 263743,
-      "sha256": "85617f4a90441b582386d81acf4c370f0365fd1933cbc8d87f2ade3886f6db32",
+      "size": 263741,
+      "sha256": "29d0e7a3778fbdcf11bf855aaa42f24ada18b1c5c35217736cd7c17d15421f9b",
       "digest": "428e5ee1b010d8a2a461d81f977fd7a83aa986f377f5a9810a31f2c53d2132ed"
     },
     {
@@ -154,8 +163,8 @@
       "version": "2.44.0",
       "entries": 137,
       "file": "render.db.gz",
-      "size": 171183,
-      "sha256": "eec0070190d08e36338eeea56e7900c2f666250d9f6c9cdf9d70d87f269eabec",
+      "size": 171182,
+      "sha256": "53f3dceac7b1df612c7613a82daf9d1305d75175dec8a88e3b41b28874878e3d",
       "digest": "79ba4abedff86403c357710e5c91e2fe210f769c5a731a3c3f39b6a0a8aeba5d"
     },
     {
@@ -164,8 +173,8 @@
       "version": "1.57.0",
       "entries": 119,
       "file": "stripe.db.gz",
-      "size": 150433,
-      "sha256": "6c734a8b83c96fed777a13f0d7f286469538de1b3dd7f9c676a09d96ff95edbe",
+      "size": 150432,
+      "sha256": "6903b510ca71aa1fc09b5bdf6eef5fd5f5e599480cd01eef31cdb21a18302bd9",
       "digest": "1966fd673f9161c83c341051448305ab4d9b2c674a4d91d47d840fa418f98b43"
     },
     {
@@ -174,8 +183,8 @@
       "version": "3.7.0",
       "entries": 174,
       "file": "supabase.db.gz",
-      "size": 237359,
-      "sha256": "c1222a6efc6bbfc29a96113470d7e27a2ba2b8e47fad0a51d388fe51bd1ba0e7",
+      "size": 237355,
+      "sha256": "b1884ce4603213946452f353a2b147bb866b38034400b32d39005f02103c534b",
       "digest": "f2b9b4bf34e21dd7cf0c85c24185bb7db56ee3e886303ddb0f993665d51af67e"
     },
     {
@@ -194,8 +203,8 @@
       "version": "69.7.0",
       "entries": 741,
       "file": "vercel.db.gz",
-      "size": 911936,
-      "sha256": "741e6d99865d0e0c7efc4b24c647c1912a7aea3615dacd964ff67c6a81026064",
+      "size": 911938,
+      "sha256": "090e5811001d2ed820dd8decc72e11b4466e52fc17fe85448aa4d60a4324937e",
       "digest": "147c4465cff8d8bd40b1f2cdfc912d66808a43c8b88ecf6ee5b30b7df868fd56"
     }
   ]

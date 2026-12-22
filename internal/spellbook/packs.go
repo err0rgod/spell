@@ -36,13 +36,17 @@ type PackManifest struct {
 
 // PackInfo describes one tool pack file.
 type PackInfo struct {
-	Tool    string `json:"tool"`
-	Name    string `json:"name"`
-	Version string `json:"version"`
-	Entries int    `json:"entries"`
-	File    string `json:"file"`
-	Size    int64  `json:"size"`
-	SHA256  string `json:"sha256"`
+	Tool    string   `json:"tool"`
+	Name    string   `json:"name"`
+	Aliases []string `json:"aliases,omitempty"`
+	Version string   `json:"version"`
+	Entries int      `json:"entries"`
+	File    string   `json:"file"`
+	Size    int64    `json:"size"`
+	SHA256  string   `json:"sha256"`
+	// Digest is the logical spellbook digest used by spellgen -check. It is
+	// optional at install time; installed pack metadata does not need it.
+	Digest string `json:"digest,omitempty"`
 	// Bootstrap marks packs embedded in the spell binary.
 	Bootstrap bool `json:"bootstrap,omitempty"`
 }
@@ -405,9 +409,19 @@ func OpenSource(ctx context.Context, source string, hc *http.Client) (PackManife
 // FindPack returns the manifest entry for a tool id, name, or alias.
 func (m PackManifest) FindPack(query string) (PackInfo, bool) {
 	key := strings.ToLower(strings.TrimSpace(query))
+	if key == "" {
+		return PackInfo{}, false
+	}
 	for _, p := range m.Packs {
 		if strings.ToLower(p.Tool) == key || strings.ToLower(p.Name) == key {
 			return p, true
+		}
+	}
+	for _, p := range m.Packs {
+		for _, a := range p.Aliases {
+			if strings.ToLower(a) == key {
+				return p, true
+			}
 		}
 	}
 	return PackInfo{}, false
