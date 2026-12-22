@@ -458,6 +458,10 @@ func newDedupedLibrary(ctx context.Context, stores []*Store) (*Library, error) {
 
 // FetchManifest downloads and decodes the pack manifest from a source base URL
 // using the given HTTP client (nil uses a default client with a 30s timeout).
+// When a pack public key is configured (SPELL_PACK_PUBLIC_KEY or the embedded
+// key), the detached packs.json.sig is fetched and verified against the raw
+// manifest bytes before parsing; a missing or invalid signature fails. With no
+// configured key the signature, if any, is ignored.
 func FetchManifest(ctx context.Context, baseURL string, hc *http.Client) (PackManifest, error) {
 	var m PackManifest
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
@@ -466,6 +470,10 @@ func FetchManifest(ctx context.Context, baseURL string, hc *http.Client) (PackMa
 	}
 	if hc == nil {
 		hc = &http.Client{Timeout: manifestFetchTimeout}
+	}
+	pub, err := ConfiguredPackPublicKey()
+	if err != nil {
+		return m, err
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, manifestFetchTimeout)
 	defer cancel()
@@ -486,6 +494,17 @@ func FetchManifest(ctx context.Context, baseURL string, hc *http.Client) (PackMa
 	raw, err := readLimited(resp.Body, maxManifestBytes)
 	if err != nil {
 		return m, fmt.Errorf("read pack manifest: %w", err)
+	}
+	var sigB64 string
+	var sigPresent bool
+	if pub != nil {
+		sigB64, sigPresent, err = fetchPackSignatureHTTP(reqCtx, hc, baseURL)
+		if err != nil {
+			return m, fmt.Errorf("fetch pack manifest signature: %w", err)
+		}
+	}
+	if err := verifyManifestSignature(pub, raw, sigB64, sigPresent, baseURL); err != nil {
+		return m, err
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return m, fmt.Errorf("parse pack manifest: %w", err)
@@ -574,6 +593,21 @@ func OpenSource(ctx context.Context, source string, hc *http.Client) (PackManife
 	raw, err := readLimited(mf, maxLocalManifestBytes)
 	if err != nil {
 		return PackManifest{}, nil, fmt.Errorf("read packs source manifest: %w", err)
+	}
+	pub, err := ConfiguredPackPublicKey()
+	if err != nil {
+		return PackManifest{}, nil, err
+	}
+	var sigB64 string
+	var sigPresent bool
+	if pub != nil {
+		sigB64, sigPresent, err = readLocalPackSignature(source)
+		if err != nil {
+			return PackManifest{}, nil, err
+		}
+	}
+	if err := verifyManifestSignature(pub, raw, sigB64, sigPresent, source); err != nil {
+		return PackManifest{}, nil, err
 	}
 	var m PackManifest
 	if err := json.Unmarshal(raw, &m); err != nil {

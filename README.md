@@ -88,6 +88,7 @@ Environment overrides:
 | --- | --- |
 | `SPELL_PACKS_DIR` | installed packs directory (default `os.UserConfigDir()/spell/packs`) |
 | `SPELL_PACKS_URL` | pack source URL or local directory (default `https://github.com/err0rgod/spell/releases/latest/download`) |
+| `SPELL_PACK_PUBLIC_KEY` | optional Ed25519 public key (base64, hex, or PEM) that enables `packs.json.sig` verification and overrides the embedded key |
 | `SPELL_SPELLBOOK` | path to one SQLite database for development; bypasses installed and bootstrap packs |
 
 ## Command line
@@ -134,6 +135,42 @@ at its top level, the same layout published in GitHub release assets. `spell
 add` and `spell update` verify each pack's SHA-256, size, schema version, and
 single advertised tool before installing it; packs already current at the
 source are skipped, and bootstrap packs are never downloaded or removed.
+
+### Pack manifest signature
+
+Pack sources may also publish `packs.json.sig`, a base64-encoded 64-byte
+Ed25519 signature over the raw `packs.json` bytes. Verification is optional
+and backward compatible:
+
+- No public key configured (the default): installs use the existing SHA-256,
+  size, schema, and single-tool checks only; any `packs.json.sig` is ignored.
+- Public key configured: the manifest is fetched and its signature checked
+  before JSON parsing, both for local directories and HTTP sources. A missing
+  `packs.json.sig` or a signature that does not match the manifest or key
+  fails the install.
+- The public key comes from `SPELL_PACK_PUBLIC_KEY` (base64 raw 32 bytes, hex,
+  or PEM) or, when the variable is unset, from the optional embedded
+  `spellbookdata.PackPublicKey` (`-ldflags "-X
+  spell/spellbookdata.PackPublicKey=<key>"`, empty by default).
+
+Operators create a signing key and publish a signature as follows:
+
+```
+# Generate a key pair. Keep the private seed secret; commit only the public key.
+go run ./tools/signpacks -generate -key-file signing.key
+export SPELL_PACK_SIGNING_KEY="$(cat signing.key)"
+
+# Sign a manifest; writes <manifest>.sig (or use -stdout).
+go run ./tools/signpacks spellbookdata/packs.json
+
+# Verify locally against a source directory.
+SPELL_PACK_PUBLIC_KEY=<public key> spell add gh --source ./packs-source
+```
+
+The release workflow and `scripts/publish-packs.sh` sign `packs.json` with
+`tools/signpacks` and upload `packs.json.sig` when the
+`SPELL_PACK_SIGNING_KEY` secret is set, and skip signing with a note otherwise.
+Never commit a private key.
 
 Lookup stays offline. If you address a tool that is not installed, for example
 `spell gh pr create`, Spell exits with status 1 and prints the `spell add gh`
@@ -269,6 +306,7 @@ contract, entry conventions, fixture layout, and test expectations.
 | `internal/generate` | per-tool pack, manifest, and bootstrap builder |
 | `indexers/<tool>` | per-tool adapter, fixtures, tests |
 | `tools/spellgen` | per-tool pack generator and verifier |
+| `tools/signpacks` | Ed25519 manifest signer and signing key generator |
 | `spellbookdata/packs` | generated gzip SQLite tool packs, one per adapter |
 | `spellbookdata/packs.json` | generated manifest of available packs and bootstrap list |
 | `spellbookdata/bootstrap` | copies of the bootstrap packs embedded in the binary |
