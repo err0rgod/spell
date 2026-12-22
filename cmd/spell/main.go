@@ -106,7 +106,53 @@ type cliConfig struct {
 	jsonOut          bool
 	addr             string
 	showVersion      bool
+	helpRequested    bool
 	rest             []string
+}
+
+// flagArity lists the registered flags and whether they take no value.
+var flagArity = map[string]bool{
+	"a": true, "cast": true, "r": true, "run": true,
+	"yes": true, "allow-destructive": true,
+	"t": false, "tool": false, "n": false, "limit": false,
+	"json": true, "addr": false, "version": true,
+}
+
+// splitFlags separates flag tokens from positional tokens. Go's flag package
+// stops at the first positional, so Spell accepts interspersed flags by
+// scanning tokens itself: each non-boolean flag consumes one following value
+// unless the value is attached with "=".
+func splitFlags(args []string) (flags []string, positionals []string) {
+	i := 0
+	for i < len(args) {
+		tok := args[i]
+		if tok == "--" {
+			positionals = append(positionals, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			positionals = append(positionals, tok)
+			i++
+			continue
+		}
+		name := strings.TrimLeft(tok, "-")
+		if eq := strings.IndexByte(name, '='); eq >= 0 {
+			flags = append(flags, tok)
+			i++
+			continue
+		}
+		flags = append(flags, tok)
+		i++
+		takesValue := false
+		if arity, known := flagArity[name]; !known || !arity {
+			takesValue = true
+		}
+		if takesValue && i < len(args) {
+			flags = append(flags, args[i])
+			i++
+		}
+	}
+	return flags, positionals
 }
 
 func parseArgs(args []string) (*cliConfig, error) {
@@ -126,10 +172,15 @@ func parseArgs(args []string) (*cliConfig, error) {
 	fs.BoolVar(&cfg.jsonOut, "json", false, "print search results as JSON")
 	fs.StringVar(&cfg.addr, "addr", "127.0.0.1:7777", "listen address for spell web")
 	fs.BoolVar(&cfg.showVersion, "version", false, "print version")
-	if err := fs.Parse(args); err != nil {
+	flagArgs, positionals := splitFlags(args)
+	if err := fs.Parse(flagArgs); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			cfg.helpRequested = true
+			return cfg, nil
+		}
 		return nil, fmt.Errorf("invalid flags: %w", err)
 	}
-	cfg.rest = fs.Args()
+	cfg.rest = append(fs.Args(), positionals...)
 	return cfg, nil
 }
 
@@ -137,6 +188,10 @@ func run(args []string) error {
 	cfg, err := parseArgs(args)
 	if err != nil {
 		return &exitCoder{err: err, code: 2}
+	}
+	if cfg.helpRequested {
+		fmt.Print(usageLines)
+		return nil
 	}
 	if cfg.showVersion || (len(args) == 1 && (args[0] == "version")) {
 		fmt.Println("spell " + version)
