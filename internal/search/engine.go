@@ -39,9 +39,42 @@ type Hit struct {
 type Engine struct {
 	dbs []*sql.DB
 
-	mu          sync.Mutex
-	vocab       map[string]int
-	vocabLoaded bool
+	mu    sync.Mutex
+	vocab *vocabData
+}
+
+// vocabEntry is one vocabulary term with its summed document frequency.
+type vocabEntry struct {
+	term string
+	df   int
+}
+
+// vocabData is an immutable, indexed view of the combined vocabulary. It is
+// built once by loadVocab and shared by readers without holding Engine.mu.
+type vocabData struct {
+	df     map[string]int
+	byLen  map[int][]vocabEntry
+	sorted []string
+}
+
+// dfOf returns the summed document frequency of term.
+func (v *vocabData) dfOf(term string) (int, bool) {
+	if v == nil {
+		return 0, false
+	}
+	df, ok := v.df[term]
+	return df, ok
+}
+
+// hasPrefix reports whether any vocabulary term starts with prefix. sorted is
+// the lexicographically sorted list of terms, so terms sharing a prefix are
+// contiguous and a binary search finds the first candidate.
+func (v *vocabData) hasPrefix(prefix string) bool {
+	if v == nil || prefix == "" {
+		return false
+	}
+	idx := sort.SearchStrings(v.sorted, prefix)
+	return idx < len(v.sorted) && strings.HasPrefix(v.sorted[idx], prefix)
 }
 
 // New creates a search engine over a single spellbook database.
@@ -215,15 +248,16 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 		// BM25 scores are not comparable across separate databases (each
 		// has its own document count and IDF). Replace the raw value with a
 		// rank-based weight inside this pack so the deterministic rescoring
-		// below decides the cross-pack ranking.
-		for i := range cs {
-			rank := 0
-			for j := range cs {
-				if cs[j].base > cs[i].base || (cs[j].base == cs[i].base && cs[j].id < cs[i].id) {
-					rank++
-				}
+		// below decides the cross-pack ranking. Sorting by descending BM25
+		// with an ID tie-break yields the same ranks as an O(n^2) comparison.
+		sort.Slice(cs, func(i, j int) bool {
+			if cs[i].base != cs[j].base {
+				return cs[i].base > cs[j].base
 			}
-			cs[i].base = 1.0 / (1.0 + 0.15*float64(rank))
+			return cs[i].id < cs[j].id
+		})
+		for rank := range cs {
+			cs[rank].base = 1.0 / (1.0 + 0.15*float64(rank))
 		}
 		candidates = append(candidates, cs...)
 		if len(candidates) >= maxTotalCandidates {
@@ -242,7 +276,7 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 	// Load the vocabulary so query tokens can be weighted by how specific
 	// they are across the installed packs. A failure here is not fatal:
 	// scoring falls back to unweighted coverage.
-	_ = e.LoadVocab(ctx)
+	vocab, _ := e.loadVocab(ctx)
 
 	hits := make([]Hit, 0, len(candidates))
 	for _, c := range candidates {
@@ -267,10 +301,13 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 		coverage := 0.0
 		totalWeight := 0.0
 		conceptHits := 0.0
+		coveredTokens := 0
 		for _, tok := range originals {
 			tokWeight := 1.0
-			if df, ok := e.vocabDF(tok); ok && df > 0 {
+			if df, ok := vocab.dfOf(tok); ok && df > 0 {
 				switch {
+				case df <= 1:
+					tokWeight = 2.0
 				case df <= 3:
 					tokWeight = 1.6
 				case df <= 12:
@@ -403,8 +440,13 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			}
 			if best > 0 {
 				matched = append(matched, tok)
+				coveredTokens++
 			}
 			coverage += best * tokWeight
+		}
+		matchRatio := 0.0
+		if len(originals) > 0 {
+			matchRatio = float64(coveredTokens) / float64(len(originals))
 		}
 		if len(originals) > 0 && totalWeight > 0 {
 			// Reward covering every query token much more than covering a
@@ -420,10 +462,14 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 				}
 			}
 			frac := coverage / totalWeight
-			// Square the coverage so partial matches fall away quickly, and
-			// make matching every query word worth substantially more than
-			// matching most of them.
+			// Square the coverage so partial matches fall away quickly.
 			score += 55.0 * frac * frac * directFraction
+			// Reward matching every query word even when some matches come
+			// from weaker fields such as flags, examples, or the lexicon.
+			// Without this a command that matches one word exactly (and
+			// ignores the rest of the query) can outrank one that covers
+			// every word through intent, summary, or flag matches.
+			score += 40.0 * matchRatio * matchRatio * directFraction
 			if frac >= 0.82 {
 				score += 68.0 * frac * frac * directFraction
 			}
@@ -631,18 +677,21 @@ func (e *Engine) DF(term string) int {
 }
 
 // vocabDF returns the summed document frequency of term across every
-// database. It lazily loads the vocabulary and is safe for concurrent use.
-// When the vocabulary is not loaded yet, for example because LoadVocab has
-// not been called, it returns false so scoring falls back to unweighted
-// coverage.
+// database. When the vocabulary is not loaded yet, for example because
+// LoadVocab has not been called, it returns false so scoring falls back to
+// unweighted coverage.
 func (e *Engine) vocabDF(term string) (int, bool) {
+	return e.vocabSnapshot().dfOf(term)
+}
+
+// vocabSnapshot returns the cached vocabulary, loading it lazily when needed.
+// The returned value is immutable, so callers do not hold any lock while
+// scoring.
+func (e *Engine) vocabSnapshot() *vocabData {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if !e.vocabLoaded {
-		return 0, false
-	}
-	df, ok := e.vocab[term]
-	return df, ok
+	v := e.vocab
+	e.mu.Unlock()
+	return v
 }
 
 // LoadVocab loads the combined vocabulary up front. Multi-pack search calls
@@ -654,15 +703,14 @@ func (e *Engine) LoadVocab(ctx context.Context) error {
 }
 
 // loadVocab lazily loads the vocabulary across every database for typo
-// correction. Document frequencies are summed so words used in more packs
-// win ties.
-func (e *Engine) loadVocab(ctx context.Context) (map[string]int, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.vocabLoaded {
-		return e.vocab, nil
+// correction. Document frequencies are summed so words used in more packs win
+// ties. Queries run outside the engine lock so concurrent callers are not
+// serialized behind a slow pack; the built index is immutable once stored.
+func (e *Engine) loadVocab(ctx context.Context) (*vocabData, error) {
+	if v := e.vocabSnapshot(); v != nil {
+		return v, nil
 	}
-	vocab := make(map[string]int)
+	df := make(map[string]int)
 	for _, db := range e.dbs {
 		rows, err := db.QueryContext(ctx, `SELECT term, df FROM vocab`)
 		if err != nil {
@@ -670,12 +718,12 @@ func (e *Engine) loadVocab(ctx context.Context) (map[string]int, error) {
 		}
 		for rows.Next() {
 			var term string
-			var df int
-			if err := rows.Scan(&term, &df); err != nil {
+			var count int
+			if err := rows.Scan(&term, &count); err != nil {
 				rows.Close()
 				return nil, fmt.Errorf("scan vocabulary: %w", err)
 			}
-			vocab[term] += df
+			df[term] += count
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
@@ -683,82 +731,48 @@ func (e *Engine) loadVocab(ctx context.Context) (map[string]int, error) {
 		}
 		rows.Close()
 	}
-	e.vocab = vocab
-	e.vocabLoaded = true
-	return vocab, nil
+	terms := make([]string, 0, len(df))
+	byLen := make(map[int][]vocabEntry)
+	for term, count := range df {
+		terms = append(terms, term)
+		byLen[len(term)] = append(byLen[len(term)], vocabEntry{term: term, df: count})
+	}
+	sort.Strings(terms)
+	built := &vocabData{df: df, byLen: byLen, sorted: terms}
+	e.mu.Lock()
+	if e.vocab == nil {
+		e.vocab = built
+	}
+	stored := e.vocab
+	e.mu.Unlock()
+	return stored, nil
 }
 
-// correctTokens replaces unknown tokens with the closest vocabulary term when
-// the edit distance is within a small bound. It returns the possibly corrected
-// tokens and whether anything changed.
-func (e *Engine) correctTokens(ctx context.Context, tokens []string) ([]string, bool, error) {
-	vocab, err := e.loadVocab(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	out := make([]string, len(tokens))
-	copy(out, tokens)
-	changed := false
-	for i, tok := range tokens {
-		if len(tok) < 4 {
-			continue
-		}
-		if _, ok := vocab[tok]; ok {
-			continue
-		}
-		knownPrefix := false
-		for term := range vocab {
-			if strings.HasPrefix(term, tok) {
-				knownPrefix = true
-				break
-			}
-		}
-		if knownPrefix {
-			continue
-		}
-		maxDist := 1
-		if len(tok) >= 7 {
-			maxDist = 2
-		}
-		best := ""
-		bestDF := -1
-		for term, df := range vocab {
-			if abs(len(term)-len(tok)) > maxDist {
-				continue
-			}
-			if boundedDistance(tok, term, maxDist) > maxDist {
-				continue
-			}
-			if df > bestDF || (df == bestDF && term < best) {
-				best = term
-				bestDF = df
-			}
-		}
-		if best != "" {
-			out[i] = best
-			changed = true
-		}
-	}
-	return out, changed, nil
-}
-
-func abs(x int) int {
-	if x < 0 {
-		return -x
-	}
-	return x
+// distanceWorkspace holds the reusable DP row buffers for boundedDistance so
+// scanning the vocabulary does not allocate per candidate term.
+type distanceWorkspace struct {
+	prevPrev []int
+	prev     []int
+	cur      []int
 }
 
 // boundedDistance computes the optimal string alignment distance between two
 // lowercase ASCII tokens, giving up once the best possible value exceeds max.
-func boundedDistance(a, b string, max int) int {
+func boundedDistance(a, b string, max int, ws *distanceWorkspace) int {
 	la, lb := len(a), len(b)
 	if abs(la-lb) > max {
 		return max + 1
 	}
-	prevPrev := make([]int, lb+1)
-	prev := make([]int, lb+1)
-	cur := make([]int, lb+1)
+	need := lb + 1
+	if cap(ws.prev) < need {
+		ws.prev = make([]int, need)
+		ws.prevPrev = make([]int, need)
+		ws.cur = make([]int, need)
+	}
+	ws.prevPrev = ws.prevPrev[:need]
+	ws.prev = ws.prev[:need]
+	ws.cur = ws.cur[:need]
+	prevPrev, prev, cur := ws.prevPrev, ws.prev, ws.cur
 	for j := 0; j <= lb; j++ {
 		prev[j] = j
 	}
@@ -787,6 +801,61 @@ func boundedDistance(a, b string, max int) int {
 		prevPrev, prev, cur = prev, cur, prevPrev
 	}
 	return prev[lb]
+}
+
+// correctTokens replaces unknown tokens with the closest vocabulary term when
+// the edit distance is within a small bound. It returns the possibly corrected
+// tokens and whether anything changed. Ties are broken deterministically by
+// highest summed document frequency, then lexicographically smallest term.
+func (e *Engine) correctTokens(ctx context.Context, tokens []string) ([]string, bool, error) {
+	vocab, err := e.loadVocab(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]string, len(tokens))
+	copy(out, tokens)
+	changed := false
+	var ws distanceWorkspace
+	for i, tok := range tokens {
+		if len(tok) < 4 {
+			continue
+		}
+		if _, ok := vocab.df[tok]; ok {
+			continue
+		}
+		if vocab.hasPrefix(tok) {
+			continue
+		}
+		maxDist := 1
+		if len(tok) >= 7 {
+			maxDist = 2
+		}
+		best := ""
+		bestDF := -1
+		for l := len(tok) - maxDist; l <= len(tok)+maxDist; l++ {
+			for _, cand := range vocab.byLen[l] {
+				if boundedDistance(tok, cand.term, maxDist, &ws) > maxDist {
+					continue
+				}
+				if cand.df > bestDF || (cand.df == bestDF && (best == "" || cand.term < best)) {
+					best = cand.term
+					bestDF = cand.df
+				}
+			}
+		}
+		if best != "" {
+			out[i] = best
+			changed = true
+		}
+	}
+	return out, changed, nil
+}
+
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
 }
 
 func min3(a, b, c int) int {
