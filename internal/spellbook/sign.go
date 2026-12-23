@@ -195,7 +195,10 @@ func normalizePrivateKey(priv ed25519.PrivateKey) (ed25519.PrivateKey, error) {
 }
 
 // decodeEncodedKey decodes a base64 or hex key string and requires the result
-// to match one of the allowed raw byte sizes.
+// to match one of the allowed raw byte sizes. Input may carry an explicit
+// "base64:" or "hex:" prefix. A bare "0x" prefix is only treated as hex when
+// the remainder is a valid hex key of the expected length, because an
+// unmarked base64 encoded key can legitimately start with the characters "0x".
 func decodeEncodedKey(text, kind string, sizes ...int) ([]byte, error) {
 	s := strings.TrimSpace(text)
 	if s == "" {
@@ -211,10 +214,6 @@ func decodeEncodedKey(text, kind string, sizes ...int) ([]byte, error) {
 		format = "hex"
 		s = strings.TrimSpace(s[len("hex:"):])
 	}
-	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
-		format = "hex"
-		s = s[2:]
-	}
 	if s == "" {
 		return nil, fmt.Errorf("pack %s is empty", kind)
 	}
@@ -228,11 +227,8 @@ func decodeEncodedKey(text, kind string, sizes ...int) ([]byte, error) {
 		}
 		return raw, nil
 	}
-	if format == "" && matchesHexLength(s, sizes) {
-		if raw, err := hex.DecodeString(s); err == nil {
-			if err := checkKeySize(raw, kind, sizes); err != nil {
-				return nil, err
-			}
+	if format == "" {
+		if raw, ok := tryDecodeHexKey(s, kind, sizes); ok {
 			return raw, nil
 		}
 	}
@@ -257,6 +253,28 @@ func decodeEncodedKey(text, kind string, sizes ...int) ([]byte, error) {
 		return nil, err
 	}
 	return raw, nil
+}
+
+// tryDecodeHexKey attempts to decode s as a hex encoded key, with or without
+// a leading "0x" marker. It reports false unless the result decodes cleanly
+// and matches one of the allowed raw byte sizes, so callers can fall back to
+// base64 decoding when the string merely happens to start with "0x".
+func tryDecodeHexKey(s, kind string, sizes []int) ([]byte, bool) {
+	candidate := s
+	if strings.HasPrefix(candidate, "0x") || strings.HasPrefix(candidate, "0X") {
+		candidate = candidate[2:]
+	}
+	if candidate == "" || !matchesHexLength(candidate, sizes) {
+		return nil, false
+	}
+	raw, err := hex.DecodeString(candidate)
+	if err != nil {
+		return nil, false
+	}
+	if checkKeySize(raw, kind, sizes) != nil {
+		return nil, false
+	}
+	return raw, true
 }
 
 // matchesHexLength reports whether s has exactly twice the length of one of
