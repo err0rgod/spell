@@ -2,22 +2,29 @@
 #
 # Usage (PowerShell):
 #   irm https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.ps1 | iex
-#   .\scripts\install.ps1 [-Version v1.0.0] [-Dir "$env:LOCALAPPDATA\Programs\spell"] [-NoPath] [-NoCompletion]
+#   .\scripts\install.ps1 [-Version v1.0.0] [-Dir "$env:LOCALAPPDATA\Programs\spell"] [-NoPath] [-NoCompletion] [-NoPredictor]
 #
 # Environment:
 #   SPELL_VERSION          release tag to install (default: latest)
 #   SPELL_INSTALL_DIR      install directory (default: %LOCALAPPDATA%\Programs\spell)
 #   SPELL_NO_MODIFY_PATH   set to a non-empty value to skip PATH updates
 #   SPELL_NO_COMPLETION    set to a non-empty value to skip PowerShell completion
+#                          and the predictive IntelliSense module
+#   SPELL_NO_PREDICTOR     set to a non-empty value to skip the SpellPredictor
+#                          module only (tab completion is still installed)
 #
 # The installer adds the install directory to the user PATH and the current
-# session PATH, and installs PowerShell completion into the current user's
-# profile.
+# session PATH, installs PowerShell completion and the SpellPredictor module
+# into the install directory, and adds a source block to the current user's
+# profile. When PowerShell 7.2 or newer (pwsh) is available, the same block is
+# added to the PowerShell 7 current user profile so PowerShell 7.2+ gets
+# predictive IntelliSense while Windows PowerShell 5.1 keeps tab completion.
 param(
     [string]$Version = $env:SPELL_VERSION,
     [string]$Dir = $env:SPELL_INSTALL_DIR,
     [switch]$NoPath,
-    [switch]$NoCompletion
+    [switch]$NoCompletion,
+    [switch]$NoPredictor
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,6 +32,7 @@ $repo = 'err0rgod/spell'
 
 if (-not [string]::IsNullOrEmpty($env:SPELL_NO_MODIFY_PATH)) { $NoPath = $true }
 if (-not [string]::IsNullOrEmpty($env:SPELL_NO_COMPLETION)) { $NoCompletion = $true }
+if (-not [string]::IsNullOrEmpty($env:SPELL_NO_PREDICTOR)) { $NoPredictor = $true }
 
 # Resolve a directory to a full path without a trailing separator (except for
 # a drive or share root).
@@ -188,6 +196,193 @@ function Update-MarkerBlock {
     return $true
 }
 
+# Return the lowercase SHA-256 digest recorded for FileName in a
+# SHA256SUMS.txt file ("<sha256>  <filename>" lines), or $null when the entry
+# is missing. A leading "*" binary marker before the filename is accepted too.
+function Get-ChecksumEntry {
+    param(
+        [string]$SumsFile,
+        [string]$FileName
+    )
+    $pattern = " [ *]$([regex]::Escape($FileName))$"
+    $line = Get-Content -LiteralPath $SumsFile | Where-Object { $_ -match $pattern } | Select-Object -First 1
+    if (-not $line) { return $null }
+    return (($line -split '\s+')[0]).ToLowerInvariant()
+}
+
+# Compute the lowercase SHA-256 digest of Path.
+function Get-Sha256 {
+    param([string]$Path)
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+# Download SpellPredictor.psd1 and SpellPredictor.dll from BaseUrl into
+# TempDir, verify both against SumsFile, and only then publish them into
+# TargetDir\SpellPredictor using temp files plus replace or move. Returns
+# $true when both files were installed. Missing assets, missing checksums, and
+# checksum mismatches print a warning and return $false without touching
+# TargetDir, so older releases without the module keep working.
+function Install-SpellPredictor {
+    param(
+        [string]$BaseUrl,
+        [string]$SumsFile,
+        [string]$TempDir,
+        [string]$TargetDir
+    )
+    $names = @('SpellPredictor.psd1', 'SpellPredictor.dll')
+    foreach ($name in $names) {
+        $download = Join-Path $TempDir $name
+        try {
+            Invoke-WebRequest -Uri "$BaseUrl/$name" -OutFile $download -UseBasicParsing
+        } catch {
+            Write-Warning "SpellPredictor is not available in this release ($name): $($_.Exception.Message); skipping predictive IntelliSense."
+            return $false
+        }
+        $expected = Get-ChecksumEntry -SumsFile $SumsFile -FileName $name
+        if (-not $expected) {
+            Write-Warning "checksum for $name is missing from SHA256SUMS.txt; skipping SpellPredictor predictive IntelliSense."
+            return $false
+        }
+        $actual = Get-Sha256 -Path $download
+        if ($actual -ne $expected) {
+            Write-Warning "checksum mismatch for $name (expected $expected, got $actual); skipping SpellPredictor predictive IntelliSense."
+            return $false
+        }
+    }
+
+    $predictorDir = Join-Path $TargetDir 'SpellPredictor'
+    $createdDir = $false
+    $tempFiles = New-Object System.Collections.Generic.List[string]
+    $placedFiles = New-Object System.Collections.Generic.List[string]
+    try {
+        if (-not [System.IO.Directory]::Exists($predictorDir)) {
+            [System.IO.Directory]::CreateDirectory($predictorDir) | Out-Null
+            $createdDir = $true
+        }
+        foreach ($name in $names) {
+            $destination = Join-Path $predictorDir $name
+            $tmpDestination = $destination + '.tmp'
+            $tempFiles.Add($tmpDestination)
+            [System.IO.File]::Copy((Join-Path $TempDir $name), $tmpDestination, $true)
+            if ([System.IO.File]::Exists($destination)) {
+                [System.IO.File]::Replace($tmpDestination, $destination, [NullString]::Value)
+            } else {
+                [System.IO.File]::Move($tmpDestination, $destination)
+                $placedFiles.Add($destination)
+            }
+        }
+        return $true
+    } catch {
+        $message = $_.Exception.Message
+        foreach ($tmpFile in $tempFiles) {
+            if ([System.IO.File]::Exists($tmpFile)) {
+                Remove-Item -Force -LiteralPath $tmpFile -ErrorAction SilentlyContinue
+            }
+        }
+        foreach ($placed in $placedFiles) {
+            if ([System.IO.File]::Exists($placed)) {
+                Remove-Item -Force -LiteralPath $placed -ErrorAction SilentlyContinue
+            }
+        }
+        if ($createdDir -and [System.IO.Directory]::Exists($predictorDir)) {
+            try {
+                if (@([System.IO.Directory]::GetFileSystemEntries($predictorDir)).Count -eq 0) {
+                    [System.IO.Directory]::Delete($predictorDir)
+                }
+            } catch {
+                # Best effort cleanup only.
+            }
+        }
+        Write-Warning "Could not install SpellPredictor module: $message; skipping predictive IntelliSense."
+        return $false
+    }
+}
+
+# Locate a PowerShell 7.2 or newer pwsh executable. Checks pwsh on PATH first,
+# then the standard Windows install locations. Returns a hashtable with Path
+# and Version, or $null when no suitable pwsh is available.
+function Get-PwshRuntime {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    try {
+        $cmd = Get-Command pwsh -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd) {
+            $candidate = $null
+            if ($cmd.PSObject.Properties['Path'] -and -not [string]::IsNullOrWhiteSpace([string]$cmd.Path)) {
+                $candidate = [string]$cmd.Path
+            } elseif ($cmd.PSObject.Properties['Source'] -and -not [string]::IsNullOrWhiteSpace([string]$cmd.Source)) {
+                $candidate = [string]$cmd.Source
+            }
+            if (-not [string]::IsNullOrWhiteSpace($candidate)) { $candidates.Add($candidate) }
+        }
+    } catch {
+        # Fall through to the standard install locations.
+    }
+    if (-not [string]::IsNullOrEmpty($env:ProgramFiles)) {
+        $candidates.Add((Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'))
+    }
+    if (-not [string]::IsNullOrEmpty($env:LOCALAPPDATA)) {
+        $candidates.Add((Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'))
+    }
+
+    $seen = @{}
+    foreach ($candidate in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
+        $key = $candidate.ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        # Standard install locations are only usable when the file exists.
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        $versionText = $null
+        $oldEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $raw = & $candidate -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()' 2>$null
+            if ($null -ne $raw) {
+                $first = @($raw | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }) | Select-Object -First 1
+                if ($null -ne $first) { $versionText = ([string]$first).Trim() }
+            }
+        } catch {
+            $versionText = $null
+        } finally {
+            $ErrorActionPreference = $oldEap
+        }
+        if ([string]::IsNullOrWhiteSpace($versionText)) { continue }
+        $parsed = $null
+        if (-not [version]::TryParse($versionText, [ref]$parsed)) { continue }
+        if ($parsed -lt [version]'7.2') { continue }
+        return @{ Path = $candidate; Version = $parsed }
+    }
+    return $null
+}
+
+# Return the PowerShell 7 current user profile path reported by PwshPath.
+# Falls back to Documents\PowerShell\Microsoft.PowerShell_profile.ps1 when the
+# query fails or returns nothing.
+function Get-PwshProfilePath {
+    param([string]$PwshPath)
+    $profilePath = $null
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $raw = & $PwshPath -NoProfile -NonInteractive -Command '$PROFILE.CurrentUserCurrentHost' 2>$null
+        if ($null -ne $raw) {
+            $first = @($raw | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }) | Select-Object -First 1
+            if ($null -ne $first) { $profilePath = ([string]$first).Trim() }
+        }
+    } catch {
+        $profilePath = $null
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+    if ([string]::IsNullOrWhiteSpace($profilePath)) {
+        $documents = [Environment]::GetFolderPath('MyDocuments')
+        if (-not [string]::IsNullOrWhiteSpace($documents)) {
+            $profilePath = Join-Path $documents 'PowerShell\Microsoft.PowerShell_profile.ps1'
+        }
+    }
+    return $profilePath
+}
+
 if (-not $Dir -or $Dir -eq '') {
     $Dir = Join-Path $env:LOCALAPPDATA 'Programs\spell'
 }
@@ -226,10 +421,9 @@ try {
     Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile (Join-Path $tmp 'SHA256SUMS.txt') -UseBasicParsing
 
     Write-Host 'Verifying checksum...'
-    $line = Get-Content (Join-Path $tmp 'SHA256SUMS.txt') | Where-Object { $_ -match "  $([regex]::Escape($asset))$" } | Select-Object -First 1
-    if (-not $line) { throw "checksum for $asset is missing from SHA256SUMS.txt" }
-    $expected = ($line -split '\s+')[0].ToLowerInvariant()
-    $actual = (Get-FileHash (Join-Path $tmp $asset) -Algorithm SHA256).Hash.ToLowerInvariant()
+    $expected = Get-ChecksumEntry -SumsFile (Join-Path $tmp 'SHA256SUMS.txt') -FileName $asset
+    if (-not $expected) { throw "checksum for $asset is missing from SHA256SUMS.txt" }
+    $actual = Get-Sha256 -Path (Join-Path $tmp $asset)
     if ($actual -ne $expected) {
         throw "checksum mismatch for $asset (expected $expected, got $actual)"
     }
@@ -268,8 +462,27 @@ try {
         }
     }
 
+    $predictorInstalled = $false
+    $predictorDir = Join-Path $Dir 'SpellPredictor'
+    if ($NoCompletion) {
+        # Completion and predictive IntelliSense are both skipped.
+    } elseif ($NoPredictor) {
+        Write-Host 'SpellPredictor predictive IntelliSense was skipped (-NoPredictor or SPELL_NO_PREDICTOR is set).'
+    } else {
+        try {
+            $predictorInstalled = Install-SpellPredictor -BaseUrl $base -SumsFile (Join-Path $tmp 'SHA256SUMS.txt') -TempDir $tmp -TargetDir $Dir
+        } catch {
+            Write-Warning "Could not install SpellPredictor module: $($_.Exception.Message); skipping predictive IntelliSense."
+            $predictorInstalled = $false
+        }
+        if ($predictorInstalled) {
+            Write-Host "Installed SpellPredictor module to $predictorDir."
+        }
+    }
+
     $completionInstalled = $false
     $profileOk = $false
+    $pwshProfileOk = $false
     $completionFile = Join-Path $Dir 'completion.ps1'
     if ($NoCompletion) {
         Write-Host 'PowerShell completion was skipped (-NoCompletion or SPELL_NO_COMPLETION is set).'
@@ -349,6 +562,43 @@ try {
             } else {
                 Write-Warning "PROFILE is not set; add this to your PowerShell profile: . '$completionFile'"
             }
+
+            # PowerShell 7.2+ (pwsh) reads its own current user profile, so
+            # add the same source block there when pwsh is available. Older
+            # PowerShell 7 builds are skipped because they do not support
+            # predictive IntelliSense.
+            $pwshRuntime = $null
+            try {
+                $pwshRuntime = Get-PwshRuntime
+            } catch {
+                $pwshRuntime = $null
+            }
+            if ($null -ne $pwshRuntime) {
+                Write-Host "Found PowerShell $($pwshRuntime.Version) at $($pwshRuntime.Path)."
+                $pwshProfile = Get-PwshProfilePath -PwshPath $pwshRuntime.Path
+                if (-not [string]::IsNullOrWhiteSpace($pwshProfile)) {
+                    try {
+                        $escapedPwshCompletion = $completionFile.Replace("'", "''")
+                        $pwshBlock = @(
+                            '# >>> spell >>>',
+                            "if (Test-Path '$escapedPwshCompletion') { . '$escapedPwshCompletion' }",
+                            '# <<< spell <<<'
+                        )
+                        if (Update-MarkerBlock -FilePath $pwshProfile -BlockLines $pwshBlock) {
+                            Write-Host "Updated PowerShell 7 profile $pwshProfile."
+                        } else {
+                            Write-Host "PowerShell 7 profile $pwshProfile is already up to date."
+                        }
+                        $pwshProfileOk = $true
+                    } catch {
+                        Write-Warning "Could not update PowerShell 7 profile ${pwshProfile}: $($_.Exception.Message)"
+                    }
+                } else {
+                    Write-Warning "Could not determine the PowerShell 7 profile path; add this to your pwsh profile: . '$completionFile'"
+                }
+            } else {
+                Write-Host 'PowerShell 7.2 or newer was not found; skipping PowerShell 7 profile setup.'
+            }
         }
     }
 
@@ -372,6 +622,22 @@ try {
         Write-Host 'PowerShell completion was skipped.'
     } else {
         Write-Host 'PowerShell completion was not installed.'
+    }
+    if ($NoCompletion) {
+        Write-Host 'SpellPredictor predictive IntelliSense was skipped because completion was skipped.'
+    } elseif ($predictorInstalled) {
+        Write-Host "SpellPredictor predictive IntelliSense module installed in $predictorDir."
+        if ($pwshProfileOk) {
+            Write-Host 'PowerShell 7.2+ (PSReadLine 2.2.2+) now shows live suggestions as you type.'
+            Write-Host 'Tab/Right/Up/Down navigate and accept suggestions; press F2 to switch between the dropdown list and inline ghost text.'
+        } else {
+            Write-Host 'PowerShell 7.2+ (PSReadLine 2.2.2+) will use it automatically once pwsh loads the completion script.'
+        }
+        Write-Host 'Windows PowerShell 5.1 keeps tab completion (for example: spell git comm<TAB>).'
+    } elseif ($NoPredictor) {
+        Write-Host 'SpellPredictor predictive IntelliSense was skipped; PowerShell 7.2+ falls back to tab completion and Windows PowerShell 5.1 keeps tab completion.'
+    } else {
+        Write-Host 'SpellPredictor predictive IntelliSense was not installed (unavailable or failed verification); PowerShell 7.2+ falls back to tab completion.'
     }
     Write-Host 'Restart PowerShell or open a new terminal, then run: spell list'
     Write-Host 'Next: spell add gh docker aws'

@@ -81,6 +81,16 @@ jobs:
           merge-multiple: true
       - name: Verify packs are current
         run: go run ./tools/spellgen -check
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build SpellPredictor module
+        run: |
+          dotnet build powershell/SpellPredictor/SpellPredictor.csproj -c Release -o predictor-build
+          test -s predictor-build/SpellPredictor.dll
+          test -s powershell/SpellPredictor/SpellPredictor.psd1
+          cp predictor-build/SpellPredictor.dll dist/SpellPredictor.dll
+          cp powershell/SpellPredictor/SpellPredictor.psd1 dist/SpellPredictor.psd1
       - name: Checksums
         run: |
           cd dist

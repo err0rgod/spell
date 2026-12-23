@@ -10,12 +10,20 @@
 #   SPELL_INSTALL_DIR      install directory (default: /usr/local/bin if
 #                          writable, otherwise $HOME/.local/bin)
 #   SPELL_NO_MODIFY_PATH   set to a non-empty value to skip PATH and shell
-#                          rc updates
-#   SPELL_NO_COMPLETION    set to a non-empty value to skip shell completion
+#                          rc updates (including the PowerShell profile)
+#   SPELL_NO_COMPLETION    set to a non-empty value to skip all shell
+#                          completion, including PowerShell completion.ps1,
+#                          the SpellPredictor module, and the pwsh profile
+#   SPELL_NO_PREDICTOR     set to a non-empty value to skip the SpellPredictor
+#                          module only (PowerShell 7 tab completion and the
+#                          pwsh profile are still installed)
 #
 # The installer adds the install directory to PATH in ~/.profile and in the
 # rc files of detected shells, and installs completion for bash, zsh, and
-# fish.
+# fish. When PowerShell 7.2 or newer (pwsh) is on PATH, it also installs
+# PowerShell completion and the SpellPredictor predictive IntelliSense module
+# under ~/.local/share/spell and adds PATH plus completion to the pwsh
+# current user profile.
 set -eu
 
 REPO="err0rgod/spell"
@@ -23,6 +31,7 @@ VERSION="${SPELL_VERSION:-}"
 INSTALL_DIR="${SPELL_INSTALL_DIR:-}"
 NO_MODIFY_PATH="${SPELL_NO_MODIFY_PATH:-}"
 NO_COMPLETION="${SPELL_NO_COMPLETION:-}"
+NO_PREDICTOR="${SPELL_NO_PREDICTOR:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -35,7 +44,7 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -58,6 +67,13 @@ dq_escape() {
 # Escape a value so it can be embedded between double quotes in fish.
 fish_escape() {
   printf '%s' "$1" | sed 's/[\\"$]/\\&/g'
+}
+
+# Escape a value so it can be embedded between single quotes in PowerShell.
+# Inside single quotes PowerShell treats every character literally and escapes
+# a single quote by doubling it.
+ps_sq_escape() {
+  printf '%s' "$1" | sed "s/'/''/g"
 }
 
 # build_path_block prints the shared PATH lines, opening the marker block.
@@ -227,6 +243,134 @@ install_completion() {
   return 1
 }
 
+# sha256_of_file prints the lowercase SHA-256 digest of FILE.
+sha256_of_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$1" | awk '{print $NF}'
+  else
+    echo "spell: no SHA-256 tool found (need sha256sum, shasum, or openssl)" >&2
+    return 1
+  fi
+}
+
+# checksum_for_file prints the SHA-256 digest recorded for NAME in SUMS, which
+# uses the standard "<sha256>  <filename>" line format. A leading "*" binary
+# marker in front of the filename, as printed by some sha256sum builds, is
+# accepted too.
+checksum_for_file() {
+  awk -v name="$2" '{
+    file = $2
+    sub(/^\*/, "", file)
+    if (file == name) { print $1; exit }
+  }' "$1"
+}
+
+# verify_checksum SUMS FILE NAME checks FILE against the digest recorded for
+# NAME in SUMS. It prints the reason on stderr and returns non-zero when the
+# digest is missing or does not match.
+verify_checksum() {
+  expected="$(checksum_for_file "$1" "$3")"
+  if [ -z "$expected" ]; then
+    echo "spell: checksum for $3 is missing from SHA256SUMS.txt" >&2
+    return 1
+  fi
+  actual="$(sha256_of_file "$2")"
+  if [ "$actual" != "$expected" ]; then
+    echo "spell: checksum mismatch for $3" >&2
+    echo "  expected $expected" >&2
+    echo "  actual   $actual" >&2
+    return 1
+  fi
+  return 0
+}
+
+# install_predictor SUMS BASE installs SpellPredictor.psd1 and
+# SpellPredictor.dll from BASE into $DATA_DIR/SpellPredictor. Both files are
+# downloaded to a temporary directory and verified against SUMS before
+# anything is written, so a missing asset or checksum mismatch never touches
+# the destination. Each file is published from a temporary file in the
+# destination directory, and write errors remove temporary files plus any
+# directory created for the module. Returns non-zero on failure; callers warn
+# and continue because older releases do not ship the module.
+install_predictor() {
+  sums="$1"
+  base_url="$2"
+  predictor_dir="$DATA_DIR/SpellPredictor"
+  stage="$(mktemp -d 2>/dev/null)" || {
+    warn "could not create a temporary directory for SpellPredictor"
+    return 1
+  }
+  for name in SpellPredictor.psd1 SpellPredictor.dll; do
+    if ! curl -fsSL "$base_url/$name" -o "$stage/$name" 2>/dev/null; then
+      rm -rf "$stage"
+      warn "SpellPredictor is not available in this release ($name); skipping predictive IntelliSense"
+      return 1
+    fi
+    if ! verify_checksum "$sums" "$stage/$name" "$name"; then
+      rm -rf "$stage"
+      warn "could not verify $name; skipping predictive IntelliSense"
+      return 1
+    fi
+  done
+
+  created_dir=0
+  if [ ! -d "$predictor_dir" ]; then
+    if ! mkdir -p "$predictor_dir"; then
+      rm -rf "$stage"
+      warn "could not create $predictor_dir; skipping predictive IntelliSense"
+      return 1
+    fi
+    created_dir=1
+  fi
+  for name in SpellPredictor.psd1 SpellPredictor.dll; do
+    tmp_dest="$predictor_dir/.$name.tmp.$$"
+    if ! cp "$stage/$name" "$tmp_dest" 2>/dev/null || ! mv -f "$tmp_dest" "$predictor_dir/$name" 2>/dev/null; then
+      rm -f "$tmp_dest"
+      rm -rf "$stage"
+      if [ "$created_dir" = "1" ]; then
+        rm -rf "$predictor_dir"
+      fi
+      warn "could not install $name into $predictor_dir; skipping predictive IntelliSense"
+      return 1
+    fi
+  done
+  rm -rf "$stage"
+  return 0
+}
+
+# build_pwsh_block prints a complete marker block for the PowerShell 7
+# profile. COMPLETION_PATH, when non-empty, is dot-sourced if present, and the
+# install directory is prepended to the session PATH when missing. Paths are
+# single-quoted for PowerShell so shell and PowerShell variables stay
+# literal.
+build_pwsh_block() {
+  completion_path="${1:-}"
+  dir="$(ps_sq_escape "$INSTALL_DIR")"
+  printf '%s\n' '# >>> spell >>>'
+  if [ -n "$completion_path" ]; then
+    comp="$(ps_sq_escape "$completion_path")"
+    printf '%s\n' "if (Test-Path '$comp') { . '$comp' }"
+  fi
+  printf '%s\n' \
+    "if ((\$env:PATH -split [IO.Path]::PathSeparator) -notcontains '$dir') { \$env:PATH = '$dir' + [IO.Path]::PathSeparator + \$env:PATH }" \
+    '# <<< spell <<<'
+}
+
+# resolve_pwsh_profile prints the PowerShell 7 current user profile path,
+# falling back to ~/.config/powershell/Microsoft.PowerShell_profile.ps1 when
+# pwsh cannot report one.
+resolve_pwsh_profile() {
+  profile_path="$(pwsh -NoProfile -NonInteractive -Command '$PROFILE.CurrentUserCurrentHost' 2>/dev/null | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sed '/^$/d' | head -n 1)" || profile_path=""
+  if [ -z "$profile_path" ]; then
+    profile_path="$HOME_DIR/.config/powershell/Microsoft.PowerShell_profile.ps1"
+  fi
+  printf '%s' "$profile_path"
+}
+
 # append_list adds one line to a newline separated list variable.
 append_list() {
   if [ -z "$1" ]; then
@@ -275,20 +419,7 @@ curl -fsSL "$base/$asset" -o "$tmp/$asset"
 curl -fsSL "$base/SHA256SUMS.txt" -o "$tmp/SHA256SUMS.txt"
 
 echo "Verifying checksum..."
-expected="$(grep "  $asset\$" "$tmp/SHA256SUMS.txt" | awk '{print $1}')"
-if [ -z "$expected" ]; then
-  echo "spell: checksum for $asset is missing from SHA256SUMS.txt" >&2
-  exit 1
-fi
-if command -v sha256sum >/dev/null 2>&1; then
-  actual="$(sha256sum "$tmp/$asset" | awk '{print $1}')"
-else
-  actual="$(shasum -a 256 "$tmp/$asset" | awk '{print $1}')"
-fi
-if [ "$actual" != "$expected" ]; then
-  echo "spell: checksum mismatch for $asset" >&2
-  echo "  expected $expected" >&2
-  echo "  actual   $actual" >&2
+if ! verify_checksum "$tmp/SHA256SUMS.txt" "$tmp/$asset" "$asset"; then
   exit 1
 fi
 
@@ -347,13 +478,54 @@ COMPLETION_SHELLS=""
 bash_completion="$DATA_DIR/completion.bash"
 zsh_completion="$DATA_DIR/completion.zsh"
 fish_completion="$HOME_DIR/.config/fish/completions/spell.fish"
+powershell_completion="$DATA_DIR/completion.ps1"
+PWSH_OK=0
+PWSH_VERSION=""
+PWSH_PROFILE=""
+PWSH_PROFILE_OK=0
+PREDICTOR_STATE=""
 
 if [ -z "$NO_COMPLETION" ]; then
+  # PowerShell 7.2+ supports PSReadLine predictive IntelliSense through the
+  # SpellPredictor module. Older pwsh versions and no pwsh at all are skipped.
+  if command -v pwsh >/dev/null 2>&1; then
+    pwsh_version="$(pwsh -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()' 2>/dev/null | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sed '/^$/d' | head -n 1)" || pwsh_version=""
+    case "$pwsh_version" in
+      *.*)
+        pwsh_major="${pwsh_version%%.*}"
+        pwsh_rest="${pwsh_version#*.}"
+        pwsh_minor="${pwsh_rest%%.*}"
+        case "$pwsh_major:$pwsh_minor" in
+          *[!0-9:]*|:*|*:) ;;
+          *)
+            if [ "$pwsh_major" -gt 7 ] || { [ "$pwsh_major" -eq 7 ] && [ "$pwsh_minor" -ge 2 ]; }; then
+              PWSH_OK=1
+              PWSH_VERSION="$pwsh_version"
+            fi
+            ;;
+        esac
+        ;;
+    esac
+  fi
   if mkdir -p "$DATA_DIR"; then
     install_completion bash "$bash_completion" || true
     install_completion zsh "$zsh_completion" || true
     if [ "$fish_in_use" = "1" ]; then
       install_completion fish "$fish_completion" || true
+    fi
+    if [ "$PWSH_OK" = "1" ]; then
+      if [ -n "$NO_PREDICTOR" ]; then
+        PREDICTOR_STATE="skipped"
+        echo "SpellPredictor predictive IntelliSense was skipped (SPELL_NO_PREDICTOR is set)."
+      else
+        if install_predictor "$tmp/SHA256SUMS.txt" "$base"; then
+          PREDICTOR_STATE="installed"
+          echo "Installed SpellPredictor module in $DATA_DIR/SpellPredictor."
+        else
+          PREDICTOR_STATE="failed"
+        fi
+      fi
+      install_completion powershell "$powershell_completion" || true
     fi
   else
     warn "could not create $DATA_DIR; skipping shell completion"
@@ -413,6 +585,25 @@ if [ -z "$NO_MODIFY_PATH" ]; then
       warn "could not create $(dirname "$fish_rc"); skipping fish PATH setup"
     fi
   fi
+
+  if [ "$PWSH_OK" = "1" ] && [ -n "$DATA_DIR" ] && [ -f "$powershell_completion" ]; then
+    PWSH_PROFILE="$(resolve_pwsh_profile)"
+    if [ -n "$PWSH_PROFILE" ]; then
+      pwsh_profile_dir="$(dirname "$PWSH_PROFILE")"
+      if mkdir -p "$pwsh_profile_dir" 2>/dev/null; then
+        if build_pwsh_block "$powershell_completion" >"$BLOCK_TMP/pwsh"; then
+          if ensure_block "$PWSH_PROFILE" "$BLOCK_TMP/pwsh"; then
+            RC_FILES="$(append_list "$RC_FILES" "$PWSH_PROFILE")"
+            PWSH_PROFILE_OK=1
+          fi
+        fi
+      else
+        warn "could not create $pwsh_profile_dir; skipping PowerShell profile setup"
+      fi
+    else
+      warn "could not resolve the PowerShell 7 profile path; skipping PowerShell profile setup"
+    fi
+  fi
 fi
 
 if [ -n "$NO_MODIFY_PATH" ]; then
@@ -440,10 +631,41 @@ fi
 
 if [ -n "$NO_COMPLETION" ]; then
   echo "Shell completion was skipped (SPELL_NO_COMPLETION is set)."
+  echo "PowerShell completion and SpellPredictor predictive IntelliSense were skipped."
 elif [ -n "$COMPLETION_SHELLS" ]; then
   echo "Installed shell completion for:${COMPLETION_SHELLS}"
 else
   echo "Shell completion was not installed."
+fi
+
+if [ -n "$NO_COMPLETION" ]; then
+  :
+elif [ "$PWSH_OK" = "1" ]; then
+  case "$PREDICTOR_STATE" in
+    installed)
+      echo "PowerShell $PWSH_VERSION with PSReadLine 2.2.2+ gets live predictive suggestions from SpellPredictor:"
+      echo "  navigate and accept with Tab/Right/Up/Down; press F2 to switch between the dropdown list and inline ghost text."
+      ;;
+    skipped)
+      echo "SpellPredictor predictive IntelliSense was skipped (SPELL_NO_PREDICTOR is set); PowerShell 7.2+ keeps tab completion."
+      ;;
+    *)
+      echo "SpellPredictor predictive IntelliSense was not installed; PowerShell 7.2+ keeps tab completion."
+      ;;
+  esac
+  if [ -n "$NO_MODIFY_PATH" ]; then
+    if [ -f "$powershell_completion" ]; then
+      echo "PowerShell profile was not modified (SPELL_NO_MODIFY_PATH is set); source $powershell_completion from your pwsh profile manually."
+    else
+      echo "PowerShell profile was not modified (SPELL_NO_MODIFY_PATH is set)."
+    fi
+  elif [ "$PWSH_PROFILE_OK" = "1" ]; then
+    echo "PowerShell 7 profile configured: $PWSH_PROFILE"
+  elif [ -f "$powershell_completion" ]; then
+    echo "PowerShell 7 profile was not updated; source $powershell_completion from your pwsh profile manually."
+  else
+    echo "PowerShell 7 profile was not updated because PowerShell completion was not installed."
+  fi
 fi
 
 echo "Restart your shell or open a new terminal, then run: spell list"
