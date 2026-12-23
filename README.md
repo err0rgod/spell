@@ -12,6 +12,7 @@ spell cast "deploy my app"        grounded proposal, validated against the spell
 spell cast "rollback" -r          proposal + guarded execution with confirmation
 spell completion bash             print the shell completion script for your shell
 spell                             interactive mode with inline ghost-text completion
+                                  and a suggestion dropdown
 ```
 
 ## Why Spell
@@ -134,7 +135,7 @@ Environment overrides:
 
 | Invocation | Behavior |
 | --- | --- |
-| `spell` | interactive TUI with inline ghost-text autocomplete |
+| `spell` | interactive TUI with inline ghost-text autocomplete and a suggestion dropdown |
 | `spell "query"` | deterministic search (use quotes for multiword queries) |
 | `spell git commit --amend` | full anatomy for one command |
 | `spell cast "goal"` | grounded proposal from the cast agent |
@@ -147,6 +148,13 @@ Environment overrides:
 | `spell complete --line L --cursor N` | completion suggestions for a partial command line |
 | `spell complete --line L --cursor N --plain` | one completion candidate per line, for shell scripts |
 | `spell completion <shell>` | print a completion script: `bash`, `zsh`, `fish`, or `powershell` |
+
+In the interactive prompt (`spell` with no arguments), the selected suggestion
+is shown as dim ghost text after the cursor and all matching commands or flags
+are listed in a dropdown below the input. Tab or Right accepts the selected
+suggestion, Up/Down moves through the dropdown (or command history when there
+are fewer than two suggestions), Esc dismisses suggestions, and Enter runs the
+lookup.
 
 Flags are parsed anywhere on the line:
 
@@ -398,7 +406,7 @@ contract, entry conventions, fixture layout, and test expectations.
 | `internal/spellbook` | schema, validation, SQLite store, `Catalog`/`Library` over per-tool packs (`library.go`), pack install and verification (`packs.go`) |
 | `internal/search` | FTS5 plus rescoring search engine over all installed packs |
 | `internal/complete` | token-aware completion engine |
-| `internal/tui` | Bubble Tea inline ghost-text REPL |
+| `internal/tui` | Bubble Tea inline ghost-text REPL with a suggestion dropdown |
 | `internal/agent` | grounded cast agent, direct provider client, and server cast client (`server.go`) |
 | `internal/runner` | command display, confirmation, destructive guard, execution |
 | `internal/config` | provider and runtime configuration |
