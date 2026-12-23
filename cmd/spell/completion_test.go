@@ -86,6 +86,20 @@ func TestCompletionScripts(t *testing.T) {
 				"spell complete",
 				"--line=",
 				"--plain",
+				"[version]'7.2'",
+				"SPELL_NO_PREDICTION",
+				"SPELL_PREDICTOR_DIR",
+				"SPELL_PSREADLINE_VIEW",
+				"SpellPredictor.psd1",
+				"Import-Module -Name $spellPredictorPath",
+				"PredictionSource",
+				"PredictionViewStyle",
+				"HistoryAndPlugin",
+				"Set-PSReadLineKeyHandler -Key Tab",
+				"GetBufferState",
+				"NextSuggestion",
+				"AcceptSuggestion",
+				"TabCompleteNext",
 			},
 		},
 	}
@@ -122,6 +136,82 @@ func TestCompletionScripts(t *testing.T) {
 		}
 		if buf.String() != outputs["powershell"] {
 			t.Fatalf("completion %s did not print the powershell script", alias)
+		}
+	}
+}
+
+func TestCompletionPowerShellAdaptivePredictor(t *testing.T) {
+	var buf bytes.Buffer
+	handled, err := maybeRunCompletionCommand([]string{"completion", "powershell"}, &buf)
+	if err != nil || !handled {
+		t.Fatalf("completion powershell: handled=%v err=%v", handled, err)
+	}
+	script := buf.String()
+	assertASCIIOnly(t, "script powershell", script)
+
+	completerIdx := strings.Index(script, "Register-ArgumentCompleter -Native -CommandName spell")
+	guardIdx := strings.Index(script, "if ($PSVersionTable.PSVersion -ge [version]'7.2') {")
+	if completerIdx < 0 {
+		t.Fatal("powershell script missing the native argument completer")
+	}
+	if guardIdx < 0 {
+		t.Fatal("powershell script missing the PowerShell 7.2 version guard")
+	}
+	if completerIdx > guardIdx {
+		t.Fatal("native argument completer must be registered before the predictor block")
+	}
+	// Every predictor step must live inside the version-guarded block so
+	// Windows PowerShell 5.1 and older PSReadLine never run it.
+	for _, marker := range []string{
+		"$env:SPELL_NO_PREDICTION",
+		"SpellPredictor.psd1",
+		"Import-Module -Name $spellPredictorPath",
+		"Set-PSReadLineOption",
+		"PredictionSource",
+		"PredictionViewStyle",
+		"HistoryAndPlugin",
+		"Set-PSReadLineKeyHandler",
+		"GetBufferState",
+		"NextSuggestion",
+		"AcceptSuggestion",
+		"TabCompleteNext",
+	} {
+		idx := strings.Index(script, marker)
+		if idx < 0 {
+			t.Fatalf("powershell script missing %q", marker)
+		}
+		if idx < guardIdx {
+			t.Fatalf("powershell predictor marker %q appears before the 7.2 guard", marker)
+		}
+	}
+
+	// Module lookup order: env override, script root, spell binary directory,
+	// then the Unix install location.
+	last := -1
+	for _, marker := range []string{
+		"$env:SPELL_PREDICTOR_DIR",
+		"$PSScriptRoot",
+		"Get-Command -Name spell",
+		"'.local'",
+	} {
+		idx := strings.Index(script, marker)
+		if idx < 0 {
+			t.Fatalf("powershell script missing module lookup marker %q", marker)
+		}
+		if idx < guardIdx {
+			t.Fatalf("powershell module lookup marker %q appears before the 7.2 guard", marker)
+		}
+		if idx < last {
+			t.Fatalf("powershell module lookup marker %q is out of order", marker)
+		}
+		last = idx
+	}
+
+	// Avoid PowerShell 7-only parse-time constructs so Windows PowerShell 5.1
+	// can load the whole script.
+	for _, forbidden := range []string{"??", "&&", "||", " ? "} {
+		if strings.Contains(script, forbidden) {
+			t.Fatalf("powershell script contains 7-only syntax %q", forbidden)
 		}
 	}
 }
