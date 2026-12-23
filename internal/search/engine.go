@@ -179,6 +179,9 @@ func buildMatch(terms []term) string {
 type candidate struct {
 	id          string
 	tool        string
+	toolName    string
+	toolAliases string
+	toolSummary string
 	path        string
 	summary     string
 	intent      string
@@ -284,7 +287,8 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 		pathSet := toSet(pathTokens)
 		summarySet := toSet(textutil.Tokenize(c.summary))
 		intentSet := toSet(textutil.Tokenize(c.intent))
-		toolSet := toSet(textutil.Tokenize(c.tool))
+		toolSet := toSet(textutil.Tokenize(c.tool + " " + c.toolName + " " + c.toolAliases))
+		toolSummarySet := toSet(textutil.Tokenize(c.toolSummary))
 		flagsSet := toSet(textutil.Tokenize(c.flags))
 		explanationSet := toSet(textutil.Tokenize(c.explanation))
 		examplesSet := toSet(textutil.Tokenize(c.examples))
@@ -302,6 +306,7 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 		totalWeight := 0.0
 		conceptHits := 0.0
 		coveredTokens := 0
+		pathMatchBonus := 0.0
 		for _, tok := range originals {
 			tokWeight := 1.0
 			if df, ok := vocab.dfOf(tok); ok && df > 0 {
@@ -322,18 +327,21 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			best := 0.0
 			strong := false
 			if _, ok := pathSet[tok]; ok {
-				score += 15.0
+				pathMatchBonus += 15.0
 				best = 1.0
 				strong = true
 			} else if len(tok) >= 3 && hasPrefixToken(pathSet, tok) {
-				score += 6.0
+				pathMatchBonus += 6.0
 				best = 0.8
 				strong = true
 			}
 			if _, ok := toolSet[tok]; ok {
-				score += 6.0
-				if best < 0.8 {
-					best = 0.8
+				// The user named this entry's tool (by ID, name, or alias).
+				// That is as specific as naming the command path, so it earns
+				// the same strong bonus and full coverage.
+				score += 15.0
+				if best < 1.0 {
+					best = 1.0
 				}
 				strong = true
 			}
@@ -351,6 +359,15 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			}
 			if !strong {
 				direct := false
+				if _, ok := toolSummarySet[tok]; ok {
+					// The tool's own description tells what the tool is for, so
+					// a query word from it is almost as strong as a summary word.
+					score += 4.0
+					if best < 0.85 {
+						best = 0.85
+					}
+					direct = true
+				}
 				if _, ok := summarySet[tok]; ok {
 					// The summary is the human description of the command, so
 					// an exact word there is a strong signal.
@@ -535,6 +552,11 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 		// commit", terraform plan for "plan infrastructure changes") beat
 		// long paths that happen to share a single generic word (an AWS
 		// describe-training-plan-extension-history for "plan ...").
+		// A literal path word match is scaled by the share of the path the
+		// query explains, so matching the action word at the end of a long
+		// unrelated path (config migrate undo for "undo last commit") earns
+		// much less than matching the whole path (commit for "undo commit").
+		pathCoveredRatio := 0.0
 		if len(pathTokens) > 0 {
 			coveredPath := 0
 			wantDirect := toSet(originals)
@@ -569,7 +591,20 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 					coveredPath++
 				}
 			}
-			score += 14.0 * float64(coveredPath) / float64(len(pathTokens))
+			pathCoveredRatio = float64(coveredPath) / float64(len(pathTokens))
+			if pathMatchBonus > 0 {
+				// When most of the command path is unrelated to the query,
+				// discount the literal path-word bonus by the covered share.
+				// Matching the action word at the end of a long unrelated path
+				// (config migrate undo for "undo last commit") should not earn
+				// the same path bonus as a command named for the request.
+				factor := 1.0
+				if pathCoveredRatio < 0.5 {
+					factor = pathCoveredRatio
+				}
+				score += pathMatchBonus * factor
+			}
+			score += 14.0 * pathCoveredRatio
 		}
 		if len(pathTokens) == len(originals) {
 			same := true
@@ -621,10 +656,12 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 }
 
 func searchCandidates(ctx context.Context, db *sql.DB, match, tool string, candidateLimit int) ([]candidate, error) {
-	query := `SELECT c.id, c.tool_id, c.path, c.summary, c.intent,
+	query := `SELECT c.id, c.tool_id, COALESCE(t.name, ''), COALESCE(t.aliases, ''), COALESCE(t.summary, ''),
+       c.path, c.summary, c.intent,
        commands_fts.flags, commands_fts.explanation, commands_fts.examples,
        -bm25(commands_fts, 0.0, 5.0, 10.0, 4.0, 2.0, 1.5, 1.0, 4.0) AS score
 FROM commands_fts JOIN commands c ON c.id = commands_fts.command_id
+LEFT JOIN tools t ON t.id = c.tool_id
 WHERE commands_fts MATCH ?`
 	args := []any{match}
 	if tool != "" {
@@ -641,7 +678,7 @@ WHERE commands_fts MATCH ?`
 	var candidates []candidate
 	for rows.Next() {
 		var c candidate
-		if err := rows.Scan(&c.id, &c.tool, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples, &c.base); err != nil {
+		if err := rows.Scan(&c.id, &c.tool, &c.toolName, &c.toolAliases, &c.toolSummary, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples, &c.base); err != nil {
 			return nil, fmt.Errorf("scan search hit: %w", err)
 		}
 		candidates = append(candidates, c)

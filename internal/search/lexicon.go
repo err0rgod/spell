@@ -8,7 +8,7 @@ var lexiconGroups = [][]string{
 	{"undo", "revert", "reset", "amend", "restore", "rollback", "discard", "unstage"},
 	{"delete", "remove", "rm", "destroy", "terminate", "purge", "drop", "erase", "wipe", "prune", "uninstall", "teardown", "deprovision"},
 	{"deploy", "publish", "release", "ship", "rollout", "promote", "up"},
-	{"list", "ls", "show", "display", "enumerate", "describe", "get", "index", "ps"},
+	{"list", "ls", "show", "display", "enumerate", "describe", "get", "index", "ps", "print"},
 	{"create", "new", "add", "init", "initialize", "make", "generate", "provision"},
 	{"update", "edit", "modify", "set", "change", "patch", "upgrade"},
 	{"run", "execute", "exec", "start", "invoke", "launch", "serve"},
@@ -26,7 +26,7 @@ var lexiconGroups = [][]string{
 	{"network", "dns", "domain", "domains", "record", "records", "zone", "zones", "hostname", "hostnames"},
 	{"build", "compile", "bundle", "package"},
 	{"test", "tests", "check", "verify", "validate", "lint"},
-	{"push", "upload", "put", "sync", "transfer"},
+	{"push", "upload", "put", "sync", "transfer", "commits", "branches", "refs"},
 	{"pull", "download", "fetch", "clone", "copy"},
 	{"login", "signin", "authenticate", "auth"},
 	{"logout", "signout", "unlink"},
@@ -103,6 +103,7 @@ func init() {
 		"is", "are", "be", "i", "my", "me", "we", "our", "you", "your", "it", "this", "that",
 		"how", "do", "does", "can", "should", "want", "need", "please", "using", "use", "into",
 		"and", "or", "but", "if", "then", "than", "so", "via", "per", "about", "all", "some",
+		"last", "latest", "recent", "previous",
 	}
 	stopTokens = make(map[string]struct{}, len(stopWords))
 	for _, w := range stopWords {
