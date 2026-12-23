@@ -29,6 +29,10 @@ Usage:
   spell tool <tool>          tool overview: groups and commands
   spell complete --line L --cursor N
                              token-aware command-line completion
+  spell complete --line L --cursor N --plain
+                             completion candidates, one per line, for shells
+  spell completion <shell>   print a completion script: bash, zsh, fish,
+                             or powershell (alias pwsh)
   spell cast "goal" [-r]     grounded agent: propose (and optionally run)
 
 Tool packs:
@@ -50,6 +54,8 @@ Flags:
                  complete, cast); cannot be combined with --run for cast
       --line L   command line to complete (for complete)
       --cursor N byte cursor offset into --line (default: end of line)
+      --plain    print one completion candidate per line (for shell
+                 completion scripts; cannot be combined with --json)
       --source URL  pack source for add/update (default: GitHub release assets,
                  override with SPELL_PACKS_URL)
       --version  print version and exit
@@ -59,7 +65,8 @@ Flags:
 treated as the tool overview only when <tool> resolves to an installed tool
 id, name, or alias; otherwise the line is handled as a normal lookup or
 search. A tool with the literal id "tool" or "complete" cannot be addressed
-directly as a command; filter search with -t instead.
+directly as a command; filter search with -t instead. "completion" is also
+reserved: "spell completion <shell>" prints a shell completion script.
 
 For lookups, a trailing --json after the command path (spell gh pr create
 --json) is accepted as a spell flag. With --json, exact lookups print one
@@ -140,6 +147,7 @@ type cliConfig struct {
 	tool             string
 	limit            int
 	jsonOut          bool
+	plainOut         bool
 	source           string
 	line             string
 	lineProvided     bool
@@ -155,19 +163,19 @@ var flagArity = map[string]bool{
 	"a": true, "cast": true, "r": true, "run": true,
 	"yes": true, "allow-destructive": true,
 	"t": false, "tool": false, "n": false, "limit": false,
-	"json": true, "source": false, "line": false, "cursor": false,
+	"json": true, "plain": true, "source": false, "line": false, "cursor": false,
 	"version": true, "h": true, "help": true,
 }
 
 // reservedWords are spell's own subcommands; flags after them are spell flags.
-// "tool" and "complete" are reserved: a tool whose id/name/alias equals either
-// word cannot be invoked as a command by that word, but remains searchable
-// with -t. "spell tool <tool>" is only treated as the tool overview when
-// <tool> resolves to an installed tool.
+// "tool", "complete", and "completion" are reserved: a tool whose
+// id/name/alias equals one of those words cannot be invoked as a command by
+// that word, but remains searchable with -t. "spell tool <tool>" is only
+// treated as the tool overview when <tool> resolves to an installed tool.
 var reservedWords = map[string]bool{
 	"cast": true, "help": true, "version": true,
 	"list": true, "add": true, "remove": true, "rm": true, "update": true,
-	"tool": true, "complete": true,
+	"tool": true, "complete": true, "completion": true,
 }
 
 // splitFlags separates spell flag tokens from positional tokens. Go's flag
@@ -177,9 +185,10 @@ var reservedWords = map[string]bool{
 //   - after a reserved word (cast, list, add, ...) spell flags continue
 //   - after a known tool token everything is passed through verbatim so
 //     `spell git commit --amend` reaches the tool parser
-//   - a tool token after the reserved "tool" or "complete" subcommand is an
-//     argument to that subcommand, not a tool invocation, so flags stay spell
-//     flags: `spell tool gh --json` and `spell complete --line ...` work
+//   - a tool token after the reserved "tool", "complete", or "completion"
+//     subcommand is an argument to that subcommand, not a tool invocation, so
+//     flags stay spell flags: `spell tool gh --json` and
+//     `spell complete --line ...` work
 //   - after a quoted multi-word query spell flags continue, so
 //     `spell "undo last commit" -n 3` works
 //
@@ -201,7 +210,7 @@ func splitFlags(args []string, knownTools map[string]bool, strict bool) (flags [
 				switch {
 				case reservedWords[tok]:
 					// Stay in flag mode for spell's own subcommands.
-				case knownTools[strings.ToLower(tok)] && firstPositional != "tool" && firstPositional != "complete":
+				case knownTools[strings.ToLower(tok)] && firstPositional != "tool" && firstPositional != "complete" && firstPositional != "completion":
 					passthrough = true
 				}
 				if firstPositional == "" {
@@ -253,6 +262,7 @@ func addFlagVars(fs *flag.FlagSet, cfg *cliConfig) {
 	fs.IntVar(&cfg.limit, "n", 10, "number of search results")
 	fs.IntVar(&cfg.limit, "limit", 10, "number of search results")
 	fs.BoolVar(&cfg.jsonOut, "json", false, "print machine-readable JSON output")
+	fs.BoolVar(&cfg.plainOut, "plain", false, "print one completion candidate per line")
 	fs.StringVar(&cfg.source, "source", "", "pack source for add and update")
 	fs.StringVar(&cfg.line, "line", "", "command line to complete (complete subcommand)")
 	fs.IntVar(&cfg.cursor, "cursor", -1, "byte cursor offset into --line (complete subcommand)")
@@ -297,9 +307,14 @@ func run(args []string) error {
 	if err != nil {
 		return &exitCoder{err: err, code: 2}
 	}
-	// Pack management commands are handled before help/version interception
-	// so `spell add --help` and `spell list -h` print the pack usage.
+	// Pack management and completion script commands are handled before
+	// help/version interception so `spell add --help` and `spell list -h`
+	// print the pack usage and `spell completion --help` prints the
+	// completion usage. Both work without opening the spellbook.
 	if handled, err := maybeRunPackCommand(context.Background(), args); handled {
+		return err
+	}
+	if handled, err := maybeRunCompletionCommand(args, os.Stdout); handled {
 		return err
 	}
 

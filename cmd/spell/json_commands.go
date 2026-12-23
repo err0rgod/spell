@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"spell/internal/complete"
 	"spell/internal/display"
@@ -112,11 +114,33 @@ func runToolOverview(ctx context.Context, catalog spellbook.Catalog, tool *spell
 	return nil
 }
 
+// plainCandidateSafe reports whether text is safe to emit as one plain
+// completion token. Shell completion scripts read one candidate per line and
+// insert each line as a token, so candidates containing whitespace, control
+// characters, or invalid UTF-8 are skipped.
+func plainCandidateSafe(text string) bool {
+	if text == "" || !utf8.ValidString(text) {
+		return false
+	}
+	for _, r := range text {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
 // runComplete writes completion suggestions for the configured line and
 // cursor. A cursor below zero or past the end of the line is clamped to the
 // end of the line. Text mode prints one "display  description" line per
-// suggestion; JSON mode prints an array of suggestion objects.
+// suggestion; JSON mode prints an array of suggestion objects. Plain mode
+// prints one candidate Text per line with no display path or description, for
+// shell completion scripts; it cannot be combined with --json, and empty
+// results print nothing.
 func runComplete(ctx context.Context, lib *spellbook.Library, cfg *cliConfig, w io.Writer) error {
+	if cfg.plainOut && cfg.jsonOut {
+		return &exitCoder{err: errors.New("--plain cannot be combined with --json"), code: 2}
+	}
 	if !cfg.lineProvided {
 		msg := `complete requires --line, for example spell complete --line "git com" --cursor 7`
 		if cfg.jsonOut {
@@ -147,6 +171,14 @@ func runComplete(ctx context.Context, lib *spellbook.Library, cfg *cliConfig, w 
 			Kind:        string(s.Kind),
 			EntryID:     s.EntryID,
 		})
+	}
+	if cfg.plainOut {
+		for _, s := range out {
+			if plainCandidateSafe(s.Text) {
+				fmt.Fprintln(w, s.Text)
+			}
+		}
+		return nil
 	}
 	if cfg.jsonOut {
 		return writeJSONValue(w, out)
