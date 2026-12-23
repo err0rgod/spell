@@ -18,7 +18,7 @@ import (
 // Default provider settings. TokenHarbor is an OpenAI-compatible gateway.
 const (
 	DefaultBaseURL   = "https://tokenharbor.ai/v1"
-	DefaultModel     = "deepseek-v4.1-flash-1214"
+	DefaultModel     = "deepseek-v4.1-flash:free"
 	DefaultAPIKeyEnv = "TOKENHARBOR_API_KEY"
 	DefaultTimeout   = 60 * time.Second
 	DefaultMaxTokens = 2000
