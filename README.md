@@ -251,7 +251,7 @@ Every command above has a stable JSON shape for scripts and for the hosted
 {"goal": "undo last commit",
  "proposals": [{"argv": ["git", "commit", "--amend"], "explanation": "...",
                 "entry_id": "git:commit", "tool": "git", "risk_hints": [], "destructive": false}],
- "note": "", "retrieved": 20, "model": "deepseek-v4.1-flash-1214"}
+ "note": "", "retrieved": 20, "model": "deepseek-v4.1-flash:free"}
 ```
 
 With `--json`, `spell cast` prints `{"error": "..."}` on stdout and exits
@@ -343,7 +343,7 @@ Provider configuration (defaults point at an OpenAI-compatible endpoint):
 | --- | --- | --- |
 | mode | `direct` | `SPELL_CAST_MODE` or `provider.mode` (`direct` or `server`) |
 | base URL | `https://tokenharbor.ai/v1` | `SPELL_LLM_BASE_URL` or `provider.base_url` |
-| model | `deepseek-v4.1-flash-1214` | `SPELL_LLM_MODEL` or `provider.model` |
+| model | `deepseek-v4.1-flash:free` | `SPELL_LLM_MODEL` or `provider.model` |
 | API key | none | `TOKENHARBOR_API_KEY`, `SPELL_LLM_API_KEY`, or `provider.api_key` |
 | timeout | 60s | `SPELL_LLM_TIMEOUT_SECONDS` or `provider.timeout_seconds` |
 | cast server URL | none | `SPELL_CAST_SERVER_URL` or `provider.server_url` (server mode) |
