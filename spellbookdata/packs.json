@@ -13,9 +13,9 @@
       "summary": "The AWS Command Line Interface is a unified tool to manage your AWS services.",
       "entries": 5756,
       "file": "awscli.db.gz",
-      "size": 7385470,
-      "sha256": "70501aaa46f7f009863a96564010722f50cbae0c2a6a1ce4c677e91d05751655",
-      "digest": "3c2be910c362d140fa68be84151e9ec03f907414a8630703f0feb546c99fc040"
+      "size": 7385471,
+      "sha256": "fb6f402c55aab2de702f6b611aa2d9ba1cb1436ef5afbb8fb2b69d32f79bc6f5",
+      "digest": "0f8297fe7784a9585774c705f09fe7a8d1df86f93c9203bf8d56c2c319916d9a"
     },
     {
       "tool": "az",
@@ -24,9 +24,9 @@
       "summary": "Azure Command-Line Interface for managing Microsoft Azure resources.",
       "entries": 1496,
       "file": "az.db.gz",
-      "size": 700199,
-      "sha256": "b0aef48bcb1bc79bc38300f6b7372770ef983ea4be046c895507b54fd11f97e0",
-      "digest": "1bc3b15a897a2a3675b9d52bc75a6d0cd816848f8452a8d7c5ee8d55cdd05c6d"
+      "size": 700200,
+      "sha256": "65872f1510fdde4355751164156f99895c165ad688e12be4a2fb21a7a32963b8",
+      "digest": "9f6be5e5bebe978d55dd09b28396a35396971e0c9433a7067931e84f6570506d"
     },
     {
       "tool": "cloudflare",
@@ -38,9 +38,9 @@
       "summary": "The Cloudflare CLI - manage your Cloudflare resources",
       "entries": 800,
       "file": "cloudflare.db.gz",
-      "size": 702162,
-      "sha256": "57783a2e9abda9900456f8048abf29a62e0381b447e683e01902e5c4624be7b5",
-      "digest": "93b3cd30d42df091ba0b6dececa72d79a798a67dfc547f445edf1d4cbcfaafc8"
+      "size": 702164,
+      "sha256": "2edd6990dd6a482631849563d6ca0840df06fe5d6e0b0c8548542cb742abec40",
+      "digest": "1bcf1082d4430df1c457fdbd31e6d1923dd00dcd0c7c07b1ad150c6dbd3727a0"
     },
     {
       "tool": "curl",
@@ -49,9 +49,9 @@
       "summary": "Transfer data from or to a server",
       "entries": 1,
       "file": "curl.db.gz",
-      "size": 44908,
-      "sha256": "67a5c90c29c3e3a0f910bc4b8efb1e18c3c44b55e4b10681786cf5fb1689322a",
-      "digest": "a956d7b1c01c032bfdf4f1476c9970cf2647d5cf99262a3af68be2f2d7b8396c",
+      "size": 44906,
+      "sha256": "224b2a4e263c57bf443526169939ed1e535ad5a698c768be0b66558511a88d10",
+      "digest": "5558825773b4d2bc88414758b9aa0d4e2537eff8ae567d77a9d896a1b0074db1",
       "bootstrap": true
     },
     {
@@ -61,9 +61,9 @@
       "summary": "A self-sufficient runtime for containers",
       "entries": 508,
       "file": "docker.db.gz",
-      "size": 386634,
-      "sha256": "c0e605c239c10eaf0c6f2ae125161c853766be9ccaf09f44bc4d64197b72dae6",
-      "digest": "2643a9019f93279371aa3c926f02d01b0e0929651605f13867a73180b63ca101"
+      "size": 386636,
+      "sha256": "419aaae6732923366a329a07124a5fadb6b60743638f267bf166dad88ed379a5",
+      "digest": "e9ebc867a5fa9d078837c631bd2505268accd18388d632a151b0b1179676625a"
     },
     {
       "tool": "flyctl",
@@ -75,9 +75,9 @@
       "summary": "flyctl is the command line interface for Fly.io, for deploying and managing applications, machines, and databases.",
       "entries": 289,
       "file": "flyctl.db.gz",
-      "size": 394051,
-      "sha256": "dd65ac628d40440daf53f1a0c06a575845a6adcadb83e09bbd7a708ac0dfce2c",
-      "digest": "ea774919098cfba12f60f62d4276d8b81aefc3dc7fb8a3e9ed66ac0393f0096c"
+      "size": 394052,
+      "sha256": "66b3d49c1ef255006dafbcd098c4867ee9914db164c3cae9cfd5076411320739",
+      "digest": "2c955bd08a88c81e420928cd874a147576b8e148e3c2651831d01981403f960c"
     },
     {
       "tool": "gcloud",
@@ -86,9 +86,9 @@
       "summary": "Google Cloud SDK command-line tool for managing Google Cloud resources and developer workflow.",
       "entries": 893,
       "file": "gcloud.db.gz",
-      "size": 927064,
-      "sha256": "ee805a71b317f93f099915b3265c7fe109e0e90f031bf313a61c6546765ed454",
-      "digest": "1bd99677b2d8e823a8d9d5f2e75dc4fe62c465c98f1ef72d59267a732c5a2089"
+      "size": 927067,
+      "sha256": "801598844a2e64ccce71f39074562955cdd7e83218a8da0f9f02ebd462cbcf8f",
+      "digest": "a0b944dc564a85b67ba7295a03227ebf831a7ee8ca72d22bcff12ed72efd43f3"
     },
     {
       "tool": "gh",
@@ -97,9 +97,9 @@
       "summary": "Work seamlessly with GitHub from the command line.",
       "entries": 244,
       "file": "gh.db.gz",
-      "size": 339166,
-      "sha256": "89d914ff4b77ce64a6fa109c1b4d587e1a99b4ab3831003d3fd21b611d537f65",
-      "digest": "a45fa396ba03ff80e9e928a03af665f8affc0e445105b872bd9b5a1075ef42b4"
+      "size": 339164,
+      "sha256": "ae6a71732b9940305b0caca9510d969e8b95e1c2cd0c8932d545b14a09e4a5fd",
+      "digest": "5c0c7e5470f2b1cf4105bf6cc92777c31ce9adcca2f39bb6a1aaac3b8d3ce136"
     },
     {
       "tool": "git",
@@ -108,9 +108,9 @@
       "summary": "Distributed version control system",
       "entries": 165,
       "file": "git.db.gz",
-      "size": 293462,
-      "sha256": "8b413632b6bb1c39624d6e18354d39687fb493d4e0608b7401760fb11c793104",
-      "digest": "d1864569cd9bee9cc3cdfb48bf4d4e8a4b2d0b7da750a8082bbb80e2720139d5",
+      "size": 293465,
+      "sha256": "3ace824bdc1773e6ee003deeeab7cd141e9d1f496b6284ab48e4e8c27a495251",
+      "digest": "5ca921449023b971a6ce416fbb55986cedd7efad884a70b70c4a1d8e3f8c3c56",
       "bootstrap": true
     },
     {
@@ -120,9 +120,9 @@
       "summary": "Helm is the package manager for Kubernetes.",
       "entries": 59,
       "file": "helm.db.gz",
-      "size": 153764,
-      "sha256": "fb72645cbce4b761220956e8f889a30244e5db30c189df683a575d1ba62820d0",
-      "digest": "3a3f71524f13e481cd5c14d4d576e68b80e5fb7aef977b0c0315b3340eeb04cf"
+      "size": 153766,
+      "sha256": "3bcae53c98c7ce8beec00e2c33c8115bfee4aa96a8feb84967d1080b4c4e06f4",
+      "digest": "dba32ec7f3042f1f0029ec96d3f3124499e9687933d76cd284c028b43f272f56"
     },
     {
       "tool": "kubectl",
@@ -131,9 +131,9 @@
       "summary": "kubectl controls the Kubernetes cluster manager.",
       "entries": 109,
       "file": "kubectl.db.gz",
-      "size": 251571,
-      "sha256": "d9c002b16a39f65c9d28a36aeb7503ae1c839d0c652c66d96185ec0d59bed782",
-      "digest": "263ab1e2f042938b1a4f2fa3b61b1294597ea7b5a18032f815e5d82d927cd65c"
+      "size": 251567,
+      "sha256": "f2212262a9e6fc609398538d1beaa5da391c4c2330e0028862411e7aa93959b2",
+      "digest": "2b0ea4df67d09f6bd8d3e0384bbd04e0276a72c7d7ba7e5f1d1735d3952bbf31"
     },
     {
       "tool": "netlify",
@@ -145,9 +145,9 @@
       "summary": "Netlify CLI",
       "entries": 72,
       "file": "netlify.db.gz",
-      "size": 95785,
-      "sha256": "252024edbba995002ed91807882e970cf7a16d43b8abf6a037f49b0e2a126a41",
-      "digest": "1e59a9486c525ebaa0a0aafbf6254a6e357eecbc24601d4afef782d372654c0e"
+      "size": 95787,
+      "sha256": "a5fcbbc19cb94922d51462b75ad64a88eb2d66acaf6a4077f167ef22f0dbed7c",
+      "digest": "fbaf20a53f2bdb439fdcf74659348ea074eb1feab6c90df1263f5c513db85c2e"
     },
     {
       "tool": "railway",
@@ -156,9 +156,9 @@
       "summary": "Interact with Railway via CLI",
       "entries": 334,
       "file": "railway.db.gz",
-      "size": 263740,
-      "sha256": "52938957776abc88dc7b5ae792ebca1cbae85a79c66241d259b57d7f851ae73e",
-      "digest": "657ab01e97d560fcfeae17d0191f6a6b0a5eb7eb98cd3934fa65ea5c0ceb55c9"
+      "size": 263739,
+      "sha256": "d78b9e8b78343de62741fcb14287a5806493df4742e553180506ed6d3b00dd3b",
+      "digest": "428e5ee1b010d8a2a461d81f977fd7a83aa986f377f5a9810a31f2c53d2132ed"
     },
     {
       "tool": "rclone",
@@ -167,9 +167,9 @@
       "summary": "rclone is a command line tool for syncing files and directories between local storage and cloud providers.",
       "entries": 56,
       "file": "rclone.db.gz",
-      "size": 330113,
-      "sha256": "119247da1e9e79684ef7d94fc9abd5918c75592e22b4977ce06905f577a5199d",
-      "digest": "5fb49f3a833960034bf6aa74da5d43c64f856f439727297b3e114748a1081378"
+      "size": 330112,
+      "sha256": "a0b7bbc396a25bd397e1821fb2f3584d560b3089becc4b3ea5f28a3d11752cae",
+      "digest": "5ecff74edc200bef8fd53035e81d8a0ef06c049ea01ecde2f8404764b0df47d5"
     },
     {
       "tool": "render",
@@ -178,9 +178,9 @@
       "summary": "Interact with resources on Render",
       "entries": 137,
       "file": "render.db.gz",
-      "size": 171187,
-      "sha256": "14a4fe5fa0f3e55a35d72e0c7dc7c52e2dfe2af81af14e80ca0319b7fc888df7",
-      "digest": "a494294be2e89fcfc0da9e83244914eecf0e4e8cbb21204779364516c2bbff88"
+      "size": 171184,
+      "sha256": "98b7176cf6ae14b9e85863521ab9967e54d2d3078f34a5dcc113db06822d15ba",
+      "digest": "79ba4abedff86403c357710e5c91e2fe210f769c5a731a3c3f39b6a0a8aeba5d"
     },
     {
       "tool": "stripe",
@@ -189,9 +189,9 @@
       "summary": "stripe is the official command line tool to interact with Stripe, including webhook listening and API resource requests.",
       "entries": 119,
       "file": "stripe.db.gz",
-      "size": 150425,
-      "sha256": "d9f0a45065f1ee0b0b7aa5ed36c05db4ce1acbb657a3b227ba295069e5816c28",
-      "digest": "a88c2df71f87bd90d7b6417faaa7e5f0b8107d3996dbbce9c0fd3782ef863eba"
+      "size": 150433,
+      "sha256": "6c734a8b83c96fed777a13f0d7f286469538de1b3dd7f9c676a09d96ff95edbe",
+      "digest": "1966fd673f9161c83c341051448305ab4d9b2c674a4d91d47d840fa418f98b43"
     },
     {
       "tool": "supabase",
@@ -201,8 +201,8 @@
       "entries": 174,
       "file": "supabase.db.gz",
       "size": 237359,
-      "sha256": "0dc3c738c6c72fff2564c39429936eb4732f6fbc1a7bc19bae6db681dc52337d",
-      "digest": "fb6192d488b2b17730ef7f26bae9065c43568c30763e3256634a9c6094fc10d0"
+      "sha256": "c1222a6efc6bbfc29a96113470d7e27a2ba2b8e47fad0a51d388fe51bd1ba0e7",
+      "digest": "f2b9b4bf34e21dd7cf0c85c24185bb7db56ee3e886303ddb0f993665d51af67e"
     },
     {
       "tool": "terraform",
@@ -211,9 +211,9 @@
       "summary": "Terraform is a tool for building, changing, and versioning infrastructure safely and efficiently.",
       "entries": 44,
       "file": "terraform.db.gz",
-      "size": 84348,
-      "sha256": "7ca4e81d8ce77a0a915e730818317a7e01cefa9561e87462faa178fb4ab46907",
-      "digest": "990d2af4913ad0ba903cc568bca43053202aaa1d29b4a96ffd4ea9f6c8f8d872"
+      "size": 84350,
+      "sha256": "5296bede36a8b8c41abbb6ffd6b3e0c6a5321e920b13514958d1dfd10d8e90ec",
+      "digest": "22ee0082bb11d83b9a491efee60dd4c5e58901253d48d6b968666fcbc625023b"
     },
     {
       "tool": "vercel",
@@ -222,9 +222,9 @@
       "summary": "Vercel CLI",
       "entries": 741,
       "file": "vercel.db.gz",
-      "size": 911935,
-      "sha256": "986a56760d5deafe1169a2e43ac8e165d59961449bd2db463f4445fef569f7ec",
-      "digest": "3a190d3a3ff37a0fa5baa6ef4f488192a068e7c8f9e893ab528aadee2ec071e9"
+      "size": 911936,
+      "sha256": "741e6d99865d0e0c7efc4b24c647c1912a7aea3615dacd964ff67c6a81026064",
+      "digest": "147c4465cff8d8bd40b1f2cdfc912d66808a43c8b88ecf6ee5b30b7df868fd56"
     }
   ]
 }

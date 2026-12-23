@@ -483,7 +483,10 @@ func sha256Hex(data []byte) string {
 // HashDir returns a deterministic SHA-256 digest of all files under dir,
 // along with the file count and total bytes. Paths are sorted and hashed with
 // their slash-normalized relative names so the digest is stable across
-// operating systems. A missing directory hashes as empty.
+// operating systems. Text line endings are normalized from CRLF to LF before
+// hashing so Windows checkouts with autocrlf produce the same digest as LF
+// checkouts on Linux and macOS; binary files are hashed untouched. A missing
+// directory hashes as empty.
 func HashDir(dir string) (digest string, files int, total int64, err error) {
 	if _, statErr := os.Stat(dir); statErr != nil {
 		if os.IsNotExist(statErr) {
@@ -513,25 +516,37 @@ func HashDir(dir string) (digest string, files int, total int64, err error) {
 		if err != nil {
 			return "", 0, 0, err
 		}
-		info, err := os.Stat(p)
+		raw, err := os.ReadFile(p)
 		if err != nil {
 			return "", 0, 0, err
 		}
-		fmt.Fprintf(h, "%s\x00%d\x00", filepath.ToSlash(rel), info.Size())
-		f, err := os.Open(p)
-		if err != nil {
-			return "", 0, 0, err
-		}
-		if _, err := io.Copy(h, f); err != nil {
-			f.Close()
-			return "", 0, 0, err
-		}
-		f.Close()
+		normalized := normalizeLineEndings(raw)
+		fmt.Fprintf(h, "%s\x00%d\x00", filepath.ToSlash(rel), len(normalized))
+		h.Write(normalized)
 		h.Write([]byte{0})
 		files++
-		total += info.Size()
+		total += int64(len(normalized))
 	}
 	return hex.EncodeToString(h.Sum(nil)), files, total, nil
+}
+
+// normalizeLineEndings converts CRLF pairs to LF so hashes and generated
+// digests do not depend on the platform line-ending convention of a checkout.
+// Lone carriage returns are left untouched. Binary files (any data containing
+// a NUL byte, such as gzip fixtures) are returned unchanged so their bytes are
+// never rewritten.
+func normalizeLineEndings(data []byte) []byte {
+	if bytes.IndexByte(data, '\r') < 0 || bytes.IndexByte(data, 0) >= 0 {
+		return data
+	}
+	out := make([]byte, 0, len(data))
+	for i := 0; i < len(data); i++ {
+		if data[i] == '\r' && i+1 < len(data) && data[i+1] == '\n' {
+			continue
+		}
+		out = append(out, data[i])
+	}
+	return out
 }
 
 func gzipInto(dst *bytes.Buffer, src string) error {
