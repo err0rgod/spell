@@ -31,6 +31,8 @@ Usage:
                              token-aware command-line completion
   spell complete --line L --cursor N --plain
                              completion candidates, one per line, for shells
+  spell complete --serve     serve completion requests on stdin as JSON lines
+                             for editor and shell predictor integrations
   spell completion <shell>   print a completion script: bash, zsh, fish,
                              or powershell (alias pwsh)
   spell cast "goal" [-r]     grounded agent: propose (and optionally run)
@@ -56,6 +58,8 @@ Flags:
       --cursor N byte cursor offset into --line (default: end of line)
       --plain    print one completion candidate per line (for shell
                  completion scripts; cannot be combined with --json)
+      --serve    serve completion requests on stdin as newline-delimited
+                 JSON for editor and shell predictor integrations
       --source URL  pack source for add/update (default: GitHub release assets,
                  override with SPELL_PACKS_URL)
       --version  print version and exit
@@ -148,6 +152,7 @@ type cliConfig struct {
 	limit            int
 	jsonOut          bool
 	plainOut         bool
+	serve            bool
 	source           string
 	line             string
 	lineProvided     bool
@@ -163,7 +168,7 @@ var flagArity = map[string]bool{
 	"a": true, "cast": true, "r": true, "run": true,
 	"yes": true, "allow-destructive": true,
 	"t": false, "tool": false, "n": false, "limit": false,
-	"json": true, "plain": true, "source": false, "line": false, "cursor": false,
+	"json": true, "plain": true, "serve": true, "source": false, "line": false, "cursor": false,
 	"version": true, "h": true, "help": true,
 }
 
@@ -263,6 +268,7 @@ func addFlagVars(fs *flag.FlagSet, cfg *cliConfig) {
 	fs.IntVar(&cfg.limit, "limit", 10, "number of search results")
 	fs.BoolVar(&cfg.jsonOut, "json", false, "print machine-readable JSON output")
 	fs.BoolVar(&cfg.plainOut, "plain", false, "print one completion candidate per line")
+	fs.BoolVar(&cfg.serve, "serve", false, "serve completion requests on stdin as newline-delimited JSON")
 	fs.StringVar(&cfg.source, "source", "", "pack source for add and update")
 	fs.StringVar(&cfg.line, "line", "", "command line to complete (complete subcommand)")
 	fs.IntVar(&cfg.cursor, "cursor", -1, "byte cursor offset into --line (complete subcommand)")
@@ -374,6 +380,9 @@ func run(args []string) error {
 	case len(rest) > 0 && rest[0] == "cast":
 		return runCast(ctx, lib, rest[1:], cfg, os.Stdout)
 	case len(rest) > 0 && rest[0] == "complete":
+		if cfg.serve {
+			return runCompleteServe(ctx, lib, os.Stdin, os.Stdout)
+		}
 		return runComplete(ctx, lib, cfg, os.Stdout)
 	case len(rest) > 0 && rest[0] == "tool":
 		if handled, err := maybeRunToolCommand(ctx, lib, rest, cfg, os.Stdout); handled {
