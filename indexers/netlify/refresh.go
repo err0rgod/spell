@@ -1,4 +1,4 @@
-﻿package netlify
+package netlify
 
 import (
 	"context"
@@ -90,6 +90,7 @@ func argvForPath(path string) ([]string, error) {
 func captureEnv() []string {
 	return append(os.Environ(), helptext.DefaultEnv()...)
 }
+
 // runHelp runs the CLI help command for one command node. Colon-style
 // commands must be invoked with the colon-joined name as a single argv token.
 func runHelp(ctx context.Context, argv0 []string, path []string, colon bool) (string, error) {

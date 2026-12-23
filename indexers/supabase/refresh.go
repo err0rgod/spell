@@ -1,4 +1,4 @@
-﻿package supabase
+package supabase
 
 import (
 	"context"
@@ -89,6 +89,7 @@ func argvForPath(path string) ([]string, error) {
 func captureEnv() []string {
 	return append(os.Environ(), helptext.DefaultEnv()...)
 }
+
 // runHelp runs "<binary> [path...] --help" and returns sanitized output.
 func runHelp(ctx context.Context, argv0, path []string) (string, error) {
 	args := make([]string, 0, len(argv0)+len(path)+1)
