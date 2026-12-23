@@ -104,6 +104,8 @@ Environment overrides:
 | `spell add <tool>...` | download, verify, and install tool packs from the pack source |
 | `spell remove <tool>...` | remove installed packs (bootstrap packs cannot be removed) |
 | `spell update [tool...]` | reinstall installed packs from the pack source (all when omitted) |
+| `spell tool <tool>` | overview of one installed tool: groups and commands |
+| `spell complete --line L --cursor N` | completion suggestions for a partial command line |
 
 Flags are parsed anywhere on the line:
 
@@ -112,9 +114,45 @@ Flags are parsed anywhere on the line:
 - `--yes`: assume yes for non-destructive commands.
 - `--allow-destructive`: additionally permit destructive commands under `--yes`.
 - `-t/--tool ID`, `-n/--limit N`: search controls.
-- `--json`: JSON output for search, `spell list`, and `spell add`.
+- `--json`: JSON output for search, `spell list`, `spell add`, `spell tool`,
+  `spell complete`, exact command lookups (`spell gh pr create --json`), and
+  `spell cast --json`.
 - `--source URL_OR_DIR`: pack source for `add` and `update`; overrides
   `SPELL_PACKS_URL`.
+
+### JSON output
+
+Every command above has a stable JSON shape for scripts and for the hosted
+`spellweb` server, which drives this binary as a subprocess:
+
+```json
+// spell --json -n 5 "undo last commit": array of hits
+[{"entry_id": "git:commit", "tool": "git", "tool_name": "git",
+  "path": ["commit"], "summary": "Record changes to the repository", "score": 51.5}]
+
+// spell gh pr create --json: one full Entry object
+{"id": "gh:pr:create", "tool": "gh", "path": ["pr", "create"], "summary": "...",
+ "synopsis": "...", "args": [...], "flags": [...], "examples": [...],
+ "risk_hints": [...], "source_ref": "..."}
+
+// spell tool gh --json: tool overview
+{"tool": {"id": "gh", "name": "gh", "version": "2.106.0", ...},
+ "groups": [{"name": "pr", "count": 12}, ...], "entries": [/* full entries */]}
+
+// spell complete --line "git com" --cursor 7 --json: suggestions
+[{"text": "commit", "append": "mit", "display": "git commit",
+  "description": "Record changes to the repository", "kind": "command", "entry_id": "git:commit"}]
+
+// spell cast --json "undo last commit": grounded proposal
+{"goal": "undo last commit",
+ "proposals": [{"argv": ["git", "commit", "--amend"], "explanation": "...",
+                "entry_id": "git:commit", "tool": "git", "risk_hints": [], "destructive": false}],
+ "note": "", "retrieved": 20, "model": "deepseek-v4.1-flash-1214"}
+```
+
+With `--json`, `spell cast` prints `{"error": "..."}` on stdout and exits
+non-zero on failure. `--run` cannot be combined with `--json`; JSON output is
+proposal-only.
 
 ## Tool packs
 
@@ -199,13 +237,32 @@ Provider configuration (defaults point at an OpenAI-compatible endpoint):
 
 | Setting | Default | Override |
 | --- | --- | --- |
+| mode | `direct` | `SPELL_CAST_MODE` or `provider.mode` (`direct` or `server`) |
 | base URL | `https://tokenharbor.ai/v1` | `SPELL_LLM_BASE_URL` or `provider.base_url` |
 | model | `deepseek-v4.1-flash-1214` | `SPELL_LLM_MODEL` or `provider.model` |
 | API key | none | `TOKENHARBOR_API_KEY`, `SPELL_LLM_API_KEY`, or `provider.api_key` |
 | timeout | 60s | `SPELL_LLM_TIMEOUT_SECONDS` or `provider.timeout_seconds` |
+| cast server URL | none | `SPELL_CAST_SERVER_URL` or `provider.server_url` (server mode) |
+| cast server token | none | `SPELL_CAST_TOKEN` or `provider.server_token` (server mode) |
 
 The config file lives at `os.UserConfigDir()/spell/config.json`
 (`SPELL_CONFIG` overrides the path). Keys are never logged or committed.
+
+### Server-hosted cast
+
+In `server` mode the CLI does not need a provider API key. It sends the goal
+and the grounded prompt messages to a cast proxy at `SPELL_CAST_SERVER_URL`
+(`POST /v1/cast` with an optional `Authorization: Bearer <token>`) and
+validates the returned proposal against the local spellbook exactly as in
+direct mode. The proxy owns the provider key, quotas, and audit logging; see
+the companion repository [spellweb](https://github.com/err0rgod/spellweb).
+
+```
+export SPELL_CAST_MODE=server
+export SPELL_CAST_SERVER_URL=https://cast.example.com
+export SPELL_CAST_TOKEN=sw_...
+spell cast "undo last commit"
+```
 
 ## Spellbook generation
 
@@ -299,7 +356,7 @@ contract, entry conventions, fixture layout, and test expectations.
 | `internal/search` | FTS5 plus rescoring search engine over all installed packs |
 | `internal/complete` | token-aware completion engine |
 | `internal/tui` | Bubble Tea inline ghost-text REPL |
-| `internal/agent` | grounded cast agent and provider client |
+| `internal/agent` | grounded cast agent, direct provider client, and server cast client (`server.go`) |
 | `internal/runner` | command display, confirmation, destructive guard, execution |
 | `internal/config` | provider and runtime configuration |
 | `internal/helptext` | shared help capture and sanitization helpers |
