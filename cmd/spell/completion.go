@@ -128,7 +128,12 @@ complete -c spell -f -a '(__spell_complete)'
 // powershellCompletionScript registers a native argument completer for spell
 // that works in Windows PowerShell 5.1 and PowerShell 7. It truncates the
 // command AST text at the cursor, strips the leading "spell" command word,
-// and emits one CompletionResult per plain candidate.
+// and emits one CompletionResult per plain candidate. On PowerShell 7.2+ with
+// PSReadLine 2.2.2 or newer it also loads the optional SpellPredictor module
+// and enables predictive IntelliSense when available. All predictor steps run
+// inside a version guard and a silent try/catch so older hosts parse the
+// script unchanged and any predictor failure leaves the tab completer intact.
+// Keep this script ASCII-only and avoid PowerShell 7-only syntax at parse time.
 const powershellCompletionScript = `# PowerShell completion for spell
 Register-ArgumentCompleter -Native -CommandName spell -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
@@ -161,6 +166,140 @@ Register-ArgumentCompleter -Native -CommandName spell -ScriptBlock {
         }
     } catch {
         return
+    }
+}
+
+# Predictive IntelliSense for spell (PowerShell 7.2+ with PSReadLine 2.2.2+).
+# Older hosts parse and skip this block. Any failure is ignored silently and
+# leaves the tab completer above in place.
+if ($PSVersionTable.PSVersion -ge [version]'7.2') {
+    try {
+        if ([string]::IsNullOrEmpty($env:SPELL_NO_PREDICTION)) {
+            $spellPredictorLoaded = $false
+            try {
+                $spellExistingPredictor = Get-Module -Name SpellPredictor -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($null -ne $spellExistingPredictor) {
+                    $spellPredictorLoaded = $true
+                }
+            } catch {
+                $spellPredictorLoaded = $false
+            }
+            if (-not $spellPredictorLoaded) {
+                $spellPredictorCandidates = @()
+                try {
+                    if (-not [string]::IsNullOrEmpty($env:SPELL_PREDICTOR_DIR)) {
+                        $spellPredictorCandidates += (Join-Path (Join-Path $env:SPELL_PREDICTOR_DIR 'SpellPredictor') 'SpellPredictor.psd1')
+                        $spellPredictorCandidates += (Join-Path $env:SPELL_PREDICTOR_DIR 'SpellPredictor.psd1')
+                    }
+                } catch {
+                }
+                try {
+                    if (-not [string]::IsNullOrEmpty($PSScriptRoot)) {
+                        $spellPredictorCandidates += (Join-Path (Join-Path $PSScriptRoot 'SpellPredictor') 'SpellPredictor.psd1')
+                        $spellPredictorCandidates += (Join-Path $PSScriptRoot 'SpellPredictor.psd1')
+                    }
+                } catch {
+                }
+                try {
+                    $spellCommand = Get-Command -Name spell -ErrorAction SilentlyContinue | Select-Object -First 1
+                    if ($null -ne $spellCommand -and -not [string]::IsNullOrEmpty($spellCommand.Source)) {
+                        $spellBinDir = Split-Path -Parent $spellCommand.Source
+                        if (-not [string]::IsNullOrEmpty($spellBinDir)) {
+                            $spellPredictorCandidates += (Join-Path (Join-Path $spellBinDir 'SpellPredictor') 'SpellPredictor.psd1')
+                        }
+                    }
+                } catch {
+                }
+                try {
+                    if (-not [string]::IsNullOrEmpty($HOME)) {
+                        $spellPredictorCandidates += (Join-Path (Join-Path (Join-Path (Join-Path (Join-Path $HOME '.local') 'share') 'spell') 'SpellPredictor') 'SpellPredictor.psd1')
+                    }
+                } catch {
+                }
+                foreach ($spellPredictorPath in $spellPredictorCandidates) {
+                    try {
+                        if (Test-Path -LiteralPath $spellPredictorPath -PathType Leaf) {
+                            $null = Import-Module -Name $spellPredictorPath -ErrorAction Stop -WarningAction SilentlyContinue
+                            $spellPredictorLoaded = $true
+                            break
+                        }
+                    } catch {
+                    }
+                }
+            }
+            if ($spellPredictorLoaded) {
+                $spellPsReadLine = $null
+                try {
+                    $spellPsReadLine = Get-Module -Name PSReadLine -ErrorAction SilentlyContinue | Select-Object -First 1
+                    if ($null -eq $spellPsReadLine) {
+                        $null = Import-Module -Name PSReadLine -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
+                        $spellPsReadLine = Get-Module -Name PSReadLine -ErrorAction SilentlyContinue | Select-Object -First 1
+                    }
+                } catch {
+                    $spellPsReadLine = $null
+                }
+                $spellPredictionReady = $false
+                if ($null -ne $spellPsReadLine) {
+                    try {
+                        if ([version]$spellPsReadLine.Version -ge [version]'2.2.2') {
+                            $spellPredictionReady = $true
+                        }
+                    } catch {
+                        $spellPredictionReady = $false
+                    }
+                }
+                if ($spellPredictionReady) {
+                    $spellSetOption = Get-Command -Name Set-PSReadLineOption -ErrorAction SilentlyContinue
+                    if ($null -ne $spellSetOption -and
+                        $spellSetOption.Parameters.ContainsKey('PredictionSource') -and
+                        $spellSetOption.Parameters.ContainsKey('PredictionViewStyle')) {
+                        $spellView = 'ListView'
+                        if ($env:SPELL_PSREADLINE_VIEW -eq 'InlineView') {
+                            $spellView = 'InlineView'
+                        }
+                        $spellPredictionEnabled = $false
+                        try {
+                            Set-PSReadLineOption -PredictionSource HistoryAndPlugin -PredictionViewStyle $spellView -ErrorAction Stop
+                            $spellPredictionEnabled = $true
+                        } catch {
+                            try {
+                                Set-PSReadLineOption -PredictionSource Plugin -PredictionViewStyle $spellView -ErrorAction Stop
+                                $spellPredictionEnabled = $true
+                            } catch {
+                                $spellPredictionEnabled = $false
+                            }
+                        }
+                        if ($spellPredictionEnabled) {
+                            try {
+                                Set-PSReadLineKeyHandler -Key Tab -ScriptBlock {
+                                    param($key, $arg)
+                                    try {
+                                        $spellLine = ''
+                                        $spellCursor = 0
+                                        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$spellLine, [ref]$spellCursor)
+                                        $spellBefore = $spellLine
+                                        [Microsoft.PowerShell.PSConsoleReadLine]::NextSuggestion($key, $arg)
+                                        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$spellLine, [ref]$spellCursor)
+                                        if ($spellLine -ne $spellBefore) { return }
+                                        [Microsoft.PowerShell.PSConsoleReadLine]::AcceptSuggestion($key, $arg)
+                                        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$spellLine, [ref]$spellCursor)
+                                        if ($spellLine -ne $spellBefore) { return }
+                                        [Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext($key, $arg)
+                                    } catch {
+                                        try {
+                                            [Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext($key, $arg)
+                                        } catch {
+                                        }
+                                    }
+                                } -ErrorAction Stop
+                            } catch {
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } catch {
     }
 }
 `
