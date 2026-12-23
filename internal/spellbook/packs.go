@@ -63,10 +63,12 @@ type PackInfo struct {
 	Name    string   `json:"name"`
 	Aliases []string `json:"aliases,omitempty"`
 	Version string   `json:"version"`
-	Entries int      `json:"entries"`
-	File    string   `json:"file"`
-	Size    int64    `json:"size"`
-	SHA256  string   `json:"sha256"`
+	// Summary is the one-line description of the tool shown in listings.
+	Summary string `json:"summary,omitempty"`
+	Entries int    `json:"entries"`
+	File    string `json:"file"`
+	Size    int64  `json:"size"`
+	SHA256  string `json:"sha256"`
 	// Digest is the logical spellbook digest used by spellgen -check. It is
 	// optional at install time; installed pack metadata does not need it.
 	Digest string `json:"digest,omitempty"`

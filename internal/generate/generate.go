@@ -33,6 +33,7 @@ type packInfo struct {
 	Name      string   `json:"name"`
 	Aliases   []string `json:"aliases,omitempty"`
 	Version   string   `json:"version"`
+	Summary   string   `json:"summary,omitempty"`
 	Entries   int      `json:"entries"`
 	File      string   `json:"file"`
 	Size      int64    `json:"size"`
@@ -310,7 +311,7 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 			}
 		}
 		info := packInfo{
-			Tool: id, Name: tr.Tool.Name, Aliases: append([]string(nil), tr.Tool.Aliases...), Version: tr.Tool.Version, Entries: len(tr.Entries),
+			Tool: id, Name: tr.Tool.Name, Aliases: append([]string(nil), tr.Tool.Aliases...), Version: tr.Tool.Version, Summary: tr.Tool.Summary, Entries: len(tr.Entries),
 			File: fileName, Size: int64(len(gzBytes)), SHA256: sha256Hex(gzBytes), Digest: digest,
 			Bootstrap: bootstrap[id],
 		}
