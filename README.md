@@ -10,6 +10,7 @@ spell "undo last commit"          deterministic search across every installed to
 spell git commit --amend          command anatomy for the exact command
 spell cast "deploy my app"        grounded proposal, validated against the spellbook
 spell cast "rollback" -r          proposal + guarded execution with confirmation
+spell completion bash             print the shell completion script for your shell
 spell                             interactive mode with inline ghost-text completion
 ```
 
@@ -66,6 +67,44 @@ irm https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.ps1 
 
 Pass `-Version vX.Y.Z` or `-Dir DIR` when calling the script directly.
 
+### Shell completion
+
+`spell completion <shell>` prints a completion script for `bash`, `zsh`,
+`fish`, or `powershell` (`pwsh` is accepted as an alias for `powershell`).
+The scripts are deterministic and offline: they call
+`spell complete --line L --cursor N --plain` locally, which prints one
+candidate per line (no display path or descriptions).
+
+`spell <TAB>` completes installed tool names, `spell git comm<TAB>` completes
+commands, and `spell git commit --a<TAB>` completes flags. Enable it per shell:
+
+Bash (add to `~/.bashrc`):
+
+```
+eval "$(spell completion bash)"
+```
+
+Zsh (add to `~/.zshrc` after `compinit`):
+
+```
+eval "$(spell completion zsh)"
+```
+
+Fish:
+
+```
+spell completion fish > ~/.config/fish/completions/spell.fish
+```
+
+PowerShell (add to your `$PROFILE`):
+
+```
+spell completion powershell | Out-String | Invoke-Expression
+```
+
+The one-line installers (`scripts/install.sh` and `scripts/install.ps1`) add
+the install directory to PATH and set up shell completion automatically.
+
 ### From source
 
 Requirements: Go 1.26 or newer. Cross-compilation needs no toolchain, because
@@ -106,6 +145,8 @@ Environment overrides:
 | `spell update [tool...]` | reinstall installed packs from the pack source (all when omitted) |
 | `spell tool <tool>` | overview of one installed tool: groups and commands |
 | `spell complete --line L --cursor N` | completion suggestions for a partial command line |
+| `spell complete --line L --cursor N --plain` | one completion candidate per line, for shell scripts |
+| `spell completion <shell>` | print a completion script: `bash`, `zsh`, `fish`, or `powershell` |
 
 Flags are parsed anywhere on the line:
 
@@ -119,6 +160,8 @@ Flags are parsed anywhere on the line:
   `spell cast --json`.
 - `--source URL_OR_DIR`: pack source for `add` and `update`; overrides
   `SPELL_PACKS_URL`.
+- `--plain`: with `spell complete`, print one candidate token per line for
+  shell completion scripts; cannot be combined with `--json`.
 
 ### JSON output
 
