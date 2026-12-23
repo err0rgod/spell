@@ -57,7 +57,15 @@ curl -fsSL https://raw.githubusercontent.com/err0rgod/spell/master/scripts/insta
 ```
 
 Pass `--version vX.Y.Z` or `--dir DIR` to pin a release or location. The script
-is also published as a release asset.
+is also published as a release asset. It writes bash, zsh, and fish completion
+under `~/.local/share/spell`. When PowerShell 7.2 or newer (`pwsh`) is on PATH,
+it also installs `completion.ps1` and the `SpellPredictor` module there and
+adds a `# >>> spell >>>` block to the PowerShell 7 current user profile that
+prepends the install directory to PATH and dot-sources `completion.ps1`. Set
+`SPELL_NO_MODIFY_PATH`, `SPELL_NO_COMPLETION`, or `SPELL_NO_PREDICTOR` to a
+non-empty value to skip PATH and rc updates (including the pwsh profile), all
+shell completion (including PowerShell completion and the predictor), or only
+the predictor module.
 
 Windows (PowerShell). Verifies `SHA256SUMS.txt`, installs to
 `%LOCALAPPDATA%\Programs\spell`, and adds that directory to the user PATH:
@@ -66,7 +74,17 @@ Windows (PowerShell). Verifies `SHA256SUMS.txt`, installs to
 irm https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.ps1 | iex
 ```
 
-Pass `-Version vX.Y.Z` or `-Dir DIR` when calling the script directly.
+Pass `-Version vX.Y.Z` or `-Dir DIR` when calling the script directly. The
+installer writes `completion.ps1` and `SpellPredictor\SpellPredictor.psd1`
+plus `SpellPredictor.dll` into the install directory and adds a
+`# >>> spell >>>` block to the current user's profile that dot-sources
+`completion.ps1`. When PowerShell 7.2 or newer (`pwsh`) is installed, the same
+block is added to the PowerShell 7 current user profile; otherwise the
+predictor files are installed for future use and no pwsh profile is changed.
+`-NoPath`, `-NoCompletion`, and `-NoPredictor` (or `SPELL_NO_MODIFY_PATH`,
+`SPELL_NO_COMPLETION`, `SPELL_NO_PREDICTOR`) skip the corresponding steps;
+`-NoCompletion` also skips the predictor module. Releases without predictor
+assets still install: the installer warns, skips the module, and continues.
 
 ### Shell completion
 
@@ -104,7 +122,42 @@ spell completion powershell | Out-String | Invoke-Expression
 ```
 
 The one-line installers (`scripts/install.sh` and `scripts/install.ps1`) add
-the install directory to PATH and set up shell completion automatically.
+the install directory to PATH and set up shell completion automatically,
+including PowerShell 7.2+ predictive IntelliSense when `pwsh` is available.
+
+#### PowerShell predictive IntelliSense
+
+Windows PowerShell 5.1 with PSReadLine 2.0 keeps tab completion:
+`spell git comm<TAB>` lists or cycles completions.
+
+PowerShell 7.2 or newer with PSReadLine 2.2.2 or newer also gets predictive
+IntelliSense from the installed `SpellPredictor` module. Suggestions appear as
+you type in PSReadLine's dropdown list view: Up/Down cycles suggestions,
+Tab/Right accepts a suggestion, and Enter accepts the selected suggestion.
+F2 switches to `InlineView` for transparent inline ghost text. PSReadLine
+shows one view at a time, not both simultaneously. `spell completion powershell`
+loads `SpellPredictor` automatically when the module is next to
+`completion.ps1`, next to the `spell` binary, or in `SPELL_PREDICTOR_DIR`.
+The Windows installer places it in `<install dir>\SpellPredictor` next to
+`completion.ps1`; `install.sh` places it in
+`~/.local/share/spell/SpellPredictor` next to `completion.ps1`. The completion
+script is safe without the module and keeps tab completion if loading fails.
+
+The installers set this up automatically; use `-NoPredictor` or
+`SPELL_NO_PREDICTOR` (and `SPELL_NO_COMPLETION`, which skips all completion) to
+opt out of the module. Set `SPELL_NO_PREDICTION` to a non-empty value to
+disable predictive IntelliSense in the completion script at runtime, and set
+`SPELL_PSREADLINE_VIEW=InlineView` to start in the inline ghost-text view
+instead of the dropdown list.
+
+Linux and macOS: bash, zsh, and fish tab completion works via
+`spell completion <shell>` or the `install.sh` setup. PowerShell 7.2+ on Linux
+and macOS works too when `pwsh` is on PATH: `install.sh` installs
+`~/.local/share/spell/completion.ps1` and `SpellPredictor`, then adds the
+PATH and completion block to the pwsh current user profile. Native bash, zsh,
+and fish prompts do not provide PSReadLine-style as-you-type prediction; for
+simultaneous inline ghost text and a dropdown list, run `spell` interactive
+mode anywhere.
 
 ### From source
 
@@ -418,6 +471,7 @@ contract, entry conventions, fixture layout, and test expectations.
 | `spellbookdata/packs` | generated gzip SQLite tool packs, one per adapter |
 | `spellbookdata/packs.json` | generated manifest of available packs and bootstrap list |
 | `spellbookdata/bootstrap` | copies of the bootstrap packs embedded in the binary |
+| `powershell/SpellPredictor` | C# PSReadLine predictor module (`SpellPredictor.dll` and `SpellPredictor.psd1`) built into release assets |
 | `scripts/publish-packs.sh` | manually publish packs and manifest to a GitHub release |
 
 ## Engineering rules
