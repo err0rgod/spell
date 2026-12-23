@@ -58,7 +58,7 @@ func runList(ctx context.Context, jsonOut bool) error {
 	manifest, _ := spellbook.EmbeddedManifest()
 	info := map[string]listEntry{}
 	for _, p := range manifest.Packs {
-		info[p.Tool] = listEntry{Tool: p.Tool, Name: p.Name, Version: p.Version, Entries: p.Entries, Bootstrap: p.Bootstrap}
+		info[p.Tool] = listEntry{Tool: p.Tool, Name: p.Name, Version: p.Version, Summary: p.Summary, Entries: p.Entries, Bootstrap: p.Bootstrap}
 	}
 	for _, id := range manifest.Bootstrap {
 		if _, ok := info[id]; !ok {
@@ -74,6 +74,9 @@ func runList(ctx context.Context, jsonOut bool) error {
 		e.Tool = p.Tool
 		e.Name = p.Name
 		e.Version = p.Version
+		if p.Summary != "" {
+			e.Summary = p.Summary
+		}
 		e.Entries = p.Entries
 		e.Installed = true
 		info[p.Tool] = e
