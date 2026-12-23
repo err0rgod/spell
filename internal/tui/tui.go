@@ -24,6 +24,16 @@ var (
 	ghostStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	hintStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	titleStyle  = lipgloss.NewStyle().Bold(true)
+
+	dropdownSelectedStyle = lipgloss.NewStyle().Bold(true).Reverse(true)
+)
+
+const (
+	// maxDropdownRows caps the number of suggestion rows shown at once.
+	maxDropdownRows = 8
+	// dropdownDisplayWidth caps the suggestion label column so long display
+	// names do not push descriptions off screen.
+	dropdownDisplayWidth = 24
 )
 
 // Options configures an interactive session.
@@ -465,14 +475,108 @@ func truncate(s string, max int) string {
 	return string(r[:max-3]) + "..."
 }
 
+// dropdownWindow returns the half-open range of suggestions visible in the
+// dropdown for the current selection. The selected row stays inside the window
+// and the window is centered on it when possible.
+func (m *model) dropdownWindow() (start, end int) {
+	n := len(m.suggest)
+	if n == 0 {
+		return 0, 0
+	}
+	if n <= maxDropdownRows {
+		return 0, n
+	}
+	start = m.sel - maxDropdownRows/2
+	if start < 0 {
+		start = 0
+	}
+	if start+maxDropdownRows > n {
+		start = n - maxDropdownRows
+	}
+	return start, start + maxDropdownRows
+}
+
+// fitDropdownLine truncates a plain dropdown line to the window width and
+// optionally applies the dim hint style.
+func (m *model) fitDropdownLine(s string, dim bool) string {
+	if m.width > 0 {
+		s = truncate(s, m.width)
+	}
+	if dim {
+		return hintStyle.Render(s)
+	}
+	return s
+}
+
+// dropdownLines renders the visible suggestion list as plain rows, with the
+// selected row highlighted. It returns nil when there is no valid selection.
+// Each row is truncated to the window width before styling so the rendered
+// width never exceeds m.width.
+func (m *model) dropdownLines() []string {
+	if len(m.suggest) == 0 || m.sel < 0 || m.sel >= len(m.suggest) {
+		return nil
+	}
+	start, end := m.dropdownWindow()
+	visible := m.suggest[start:end]
+	displays := make([]string, len(visible))
+	labelWidth := 0
+	for i := range visible {
+		d := oneLine(visible[i].Display)
+		if d == "" {
+			d = oneLine(visible[i].Text)
+		}
+		if d == "" {
+			d = "(unnamed)"
+		}
+		d = truncate(d, dropdownDisplayWidth)
+		displays[i] = d
+		if w := utf8.RuneCountInString(d); w > labelWidth {
+			labelWidth = w
+		}
+	}
+	lines := make([]string, 0, end-start+2)
+	if start > 0 {
+		lines = append(lines, m.fitDropdownLine(fmt.Sprintf("  ... %d more above", start), true))
+	}
+	for i := range visible {
+		idx := start + i
+		prefix := "    "
+		if idx == m.sel {
+			prefix = "  > "
+		}
+		row := prefix + displays[i]
+		if desc := oneLine(visible[i].Description); desc != "" {
+			pad := labelWidth - utf8.RuneCountInString(displays[i])
+			if pad < 0 {
+				pad = 0
+			}
+			row += strings.Repeat(" ", pad) + "  " + truncate(desc, 100)
+		}
+		row = strings.TrimRight(row, " ")
+		if m.width > 0 {
+			row = truncate(row, m.width)
+		}
+		if idx == m.sel {
+			lines = append(lines, dropdownSelectedStyle.Render(row))
+		} else {
+			lines = append(lines, row)
+		}
+	}
+	if end < len(m.suggest) {
+		lines = append(lines, m.fitDropdownLine(fmt.Sprintf("  ... %d more below", len(m.suggest)-end), true))
+	}
+	return lines
+}
+
 // View implements tea.Model. When the window width is positive every line is
 // truncated to fit; zero or negative widths disable truncation.
 func (m *model) View() string {
 	lines := []string{
 		titleStyle.Render("Spell interactive mode"),
 		m.renderInput(),
-		m.hint(),
 	}
+	lines = append(lines, m.dropdownLines()...)
+	lines = append(lines, m.hint())
 	if len(m.results) > 0 {
 		lines = append(lines, "")
 		res := m.results
