@@ -136,7 +136,9 @@ list, matching PowerShell's predictive dropdown. The plugin lives in
 `~/.zshenv` and sources the plugin in `~/.zshrc` before the spell block. Each
 candidate is displayed as the full command line it would produce (for example
 `spell git commit`), one per line, with Up/Down selection and Tab to accept.
-Set `SPELL_NO_ZSH_AUTOCOMPLETE` to skip the plugin; native zsh Tab completion
+The typed prefix is highlighted bright cyan like PowerShell predictive
+IntelliSense unless `NO_COLOR` is set. Set `SPELL_NO_ZSH_AUTOCOMPLETE` to skip
+the plugin; native zsh Tab completion
 from `spell completion zsh` still works without it, and the completion script
 runs `compinit` automatically when needed.
 

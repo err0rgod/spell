@@ -75,6 +75,8 @@ func TestCompletionScripts(t *testing.T) {
 				"quiet --check",
 				"_spell_quiet_wrap_autocomplete",
 				".autocomplete:async:complete:_spell_orig",
+				"$'\\e[96m'",
+				"NO_COLOR",
 				"command spell complete --line",
 				"--plain",
 			},

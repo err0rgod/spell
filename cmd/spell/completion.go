@@ -85,8 +85,14 @@ fi
 const zshCompletionScript = `#compdef spell
 # zsh completion for spell
 _spell() {
-    local line rest out head candidate
+    local line rest out head candidate cprefix creset
     local -a candidates displays
+    cprefix=''
+    creset=''
+    if [[ -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
+        cprefix=$'\e[96m'
+        creset=$'\e[39m'
+    fi
     if (( CURRENT > 1 )); then
         line="${(j: :)words[1,CURRENT-1]} $PREFIX"
     else
@@ -109,12 +115,14 @@ _spell() {
         return 0
     fi
     # Show each candidate as the full command line it would produce, one per
-    # line (compadd -l), matching the PSReadLine list view.
+    # line (compadd -l), matching the PSReadLine list view. Color the typed
+    # prefix bright cyan like PowerShell predictive IntelliSense, keeping the
+    # completion suffix in the terminal default foreground.
     head="${line[1,$(( ${#line} - ${#PREFIX} ))]}"
     while IFS= read -r candidate; do
         [[ -n "$candidate" ]] || continue
         candidates+=("$candidate")
-        displays+=("$head$candidate")
+        displays+=("${cprefix}${head}${creset}${candidate}")
     done <<< "$out"
     if (( ${#candidates} )); then
         compadd -Q -l -d displays -- "${candidates[@]}"
