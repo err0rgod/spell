@@ -719,8 +719,11 @@ func TestRunCastTextStillPrintsHumanOutput(t *testing.T) {
 		t.Fatalf("runCast: %v", err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "Goal: amend the last commit") || !strings.Contains(out, "$ git commit --amend") {
+	if !strings.Contains(out, "$ git commit --amend") {
 		t.Fatalf("unexpected text output:\n%s", out)
+	}
+	if strings.Contains(out, "Goal:") || strings.Contains(out, "Retrieved") {
+		t.Fatalf("text output should be just the steps:\n%s", out)
 	}
 	if strings.HasPrefix(strings.TrimSpace(out), "{") {
 		t.Fatalf("text mode should not print JSON:\n%s", out)
