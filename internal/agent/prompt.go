@@ -23,8 +23,9 @@ Rules:
 {"steps":[{"argv":["tool","subcommand","--flag","value"],"explanation":"One sentence describing what this step does."}],"note":""}`
 
 // buildMessages assembles the chat messages for one cast request. Entries are
-// formatted compactly and stop being added once budget bytes are used; at
-// least one entry is always included.
+// formatted compactly in the supplied retrieval (relevance) order and stop
+// being added once budget bytes are used; at least one entry is always
+// included.
 func buildMessages(goal string, entries []contextEntry, budget int) []Message {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Goal: %s\n\nSpellbook entries:\n", goal)
@@ -81,7 +82,7 @@ func formatEntry(tool spellbook.ToolInfo, e spellbook.Entry) string {
 	if len(e.Flags) > 0 {
 		b.WriteString("flags:\n")
 		for i, f := range e.Flags {
-			if i >= 40 {
+			if i >= 64 {
 				fmt.Fprintf(&b, "  ... and %d more flags\n", len(e.Flags)-i)
 				break
 			}
@@ -100,7 +101,7 @@ func formatEntry(tool spellbook.ToolInfo, e spellbook.Entry) string {
 			if f.Default != "" {
 				meta = append(meta, "default: "+truncateText(f.Default, 40))
 			}
-			desc := truncateText(textutil.NormalizeSpace(f.Description), 180)
+			desc := truncateText(textutil.NormalizeSpace(f.Description), 100)
 			line := "  " + names
 			if len(meta) > 0 {
 				line += " [" + strings.Join(meta, ", ") + "]"

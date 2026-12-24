@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"spell/internal/spellbook"
@@ -274,14 +273,4 @@ func parseArgs(entry *spellbook.Entry, cmdName string, tokens []string) (rest []
 type contextEntry struct {
 	Tool  spellbook.ToolInfo
 	Entry spellbook.Entry
-}
-
-// sortContext orders context entries by tool then path for stable prompts.
-func sortContext(entries []contextEntry) {
-	sort.SliceStable(entries, func(i, j int) bool {
-		if entries[i].Entry.Tool != entries[j].Entry.Tool {
-			return entries[i].Entry.Tool < entries[j].Entry.Tool
-		}
-		return entries[i].Entry.PathString() < entries[j].Entry.PathString()
-	})
 }
