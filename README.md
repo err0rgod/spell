@@ -125,6 +125,20 @@ The one-line installers (`scripts/install.sh` and `scripts/install.ps1`) add
 the install directory to PATH and set up shell completion automatically,
 including PowerShell 7.2+ predictive IntelliSense when `pwsh` is available.
 
+#### Zsh live suggestions
+
+With zsh, `install.sh` also installs the optional
+[zsh-autocomplete](https://github.com/marlonrichert/zsh-autocomplete) plugin
+when `git` is available, so suggestions appear live as you type in a navigable
+list, matching PowerShell's predictive dropdown. The plugin lives in
+`~/.zsh/zsh-autocomplete`; the installer adds `skip_global_compinit=1` to
+`~/.zshenv` and sources the plugin in `~/.zshrc` before the spell block. Each
+candidate is displayed as the full command line it would produce (for example
+`spell git commit`), one per line, with Up/Down selection and Tab to accept.
+Set `SPELL_NO_ZSH_AUTOCOMPLETE` to skip the plugin; native zsh Tab completion
+from `spell completion zsh` still works without it, and the completion script
+runs `compinit` automatically when needed.
+
 #### PowerShell predictive IntelliSense
 
 Windows PowerShell 5.1 with PSReadLine 2.0 keeps tab completion:
@@ -154,8 +168,8 @@ Linux and macOS: bash, zsh, and fish tab completion works via
 `spell completion <shell>` or the `install.sh` setup. PowerShell 7.2+ on Linux
 and macOS works too when `pwsh` is on PATH: `install.sh` installs
 `~/.local/share/spell/completion.ps1` and `SpellPredictor`, then adds the
-PATH and completion block to the pwsh current user profile. Native bash, zsh,
-and fish prompts do not provide PSReadLine-style as-you-type prediction; for
+PATH and completion block to the pwsh current user profile. Bash and fish
+prompts do not provide PSReadLine-style as-you-type prediction; for
 simultaneous inline ghost text and a dropdown list, run `spell` interactive
 mode anywhere.
 
