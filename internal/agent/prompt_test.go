@@ -83,8 +83,11 @@ func TestFormatEntryShowsManyFlagsCompact(t *testing.T) {
 
 func TestNewAgentDefaultBudget(t *testing.T) {
 	a := New(nil, nil)
-	if a.ContextBudget != 40000 {
-		t.Fatalf("ContextBudget = %d, want 40000", a.ContextBudget)
+	if a.ContextBudget != 64000 {
+		t.Fatalf("ContextBudget = %d, want 64000", a.ContextBudget)
+	}
+	if a.MaxEntries != 30 {
+		t.Fatalf("MaxEntries = %d, want 30", a.MaxEntries)
 	}
 }
 

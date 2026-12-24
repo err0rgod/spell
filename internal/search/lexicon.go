@@ -9,7 +9,7 @@ var lexiconGroups = [][]string{
 	{"delete", "remove", "rm", "destroy", "terminate", "purge", "drop", "erase", "wipe", "prune", "uninstall", "teardown", "deprovision"},
 	{"deploy", "publish", "release", "ship", "rollout", "promote", "up"},
 	{"list", "ls", "show", "display", "enumerate", "describe", "get", "index", "ps", "print"},
-	{"create", "new", "add", "init", "initialize", "make", "generate", "provision"},
+	{"create", "new", "add", "init", "initialize", "make", "generate", "provision", "allocate", "launch", "run"},
 	{"update", "edit", "modify", "set", "change", "patch", "upgrade"},
 	{"run", "execute", "exec", "start", "invoke", "launch", "serve"},
 	{"stop", "kill", "halt", "cancel", "abort", "shutdown", "pause"},
@@ -40,7 +40,7 @@ var lexiconGroups = [][]string{
 	{"billing", "cost", "costs", "usage", "invoice", "price", "pricing"},
 	{"function", "functions", "lambda", "serverless", "worker", "workers"},
 	{"instance", "instances", "vm", "vms", "virtual", "machine", "machines", "server", "servers"},
-	{"volume", "volumes", "disk", "disks", "drive", "drives"},
+	{"volume", "volumes", "disk", "disks", "drive", "drives", "storage", "ebs"},
 	{"firewall", "firewalls", "security", "rules", "rule", "acl"},
 	{"snapshot", "snapshots", "backup", "backups", "restore"},
 	{"tag", "tags", "label", "labels", "annotate", "annotations"},
@@ -68,7 +68,7 @@ var lexiconGroups = [][]string{
 	{"all", "everything", "global", "recursive"},
 	{"enable", "activate", "on", "allow"},
 	{"disable", "deactivate", "off", "deny", "revoke"},
-	{"attach", "detach", "bind", "unbind", "link", "unlink"},
+	{"attach", "detach", "associate", "association", "allocate", "assignment", "bind", "unbind", "link", "unlink"},
 	{"archive", "compress", "unzip", "extract"},
 	{"diff", "compare", "changes"},
 	{"status", "summary", "overview"},
@@ -104,6 +104,7 @@ func init() {
 		"how", "do", "does", "can", "should", "want", "need", "please", "using", "use", "into",
 		"and", "or", "but", "if", "then", "than", "so", "via", "per", "about", "all", "some",
 		"last", "latest", "recent", "previous",
+		"gb", "mb", "tb", "kb", "gib", "mib", "tib",
 	}
 	stopTokens = make(map[string]struct{}, len(stopWords))
 	for _, w := range stopWords {

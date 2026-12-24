@@ -21,6 +21,11 @@ type Options struct {
 	Tool string
 	// Limit is the maximum number of hits. Values below one default to 10.
 	Limit int
+	// PathRecall adds commands whose command path matches query tokens or
+	// intent lexicon concepts, even when their long help text ranks them
+	// below the BM25 candidate cutoff. Cast retrieval enables it so long
+	// entries such as ec2 run-instances are not lost to large AWS commands.
+	PathRecall bool
 }
 
 // Hit is a ranked search result.
@@ -41,6 +46,7 @@ type Engine struct {
 
 	mu    sync.Mutex
 	vocab *vocabData
+	paths *pathIndexData
 }
 
 // vocabEntry is one vocabulary term with its summed document frequency.
@@ -115,6 +121,9 @@ func analyze(query string) (originals []string, terms []term) {
 	raw := textutil.Tokenize(query)
 	seen := make(map[string]struct{})
 	for _, tok := range raw {
+		if isNumericToken(tok) {
+			continue
+		}
 		if _, stop := stopTokens[tok]; stop {
 			continue
 		}
@@ -201,7 +210,7 @@ func (e *Engine) Search(ctx context.Context, query string, opts Options) ([]Hit,
 	if len(originals) == 0 {
 		return nil, nil
 	}
-	hits, err := e.searchTerms(ctx, originals, terms, opts.Tool, limit)
+	hits, err := e.searchTerms(ctx, originals, terms, opts.Tool, limit, opts.PathRecall)
 	if err != nil {
 		return nil, err
 	}
@@ -216,10 +225,10 @@ func (e *Engine) Search(ctx context.Context, query string, opts Options) ([]Hit,
 		return nil, nil
 	}
 	_, terms = analyze(strings.Join(corrected, " "))
-	return e.searchTerms(ctx, corrected, terms, opts.Tool, limit)
+	return e.searchTerms(ctx, corrected, terms, opts.Tool, limit, opts.PathRecall)
 }
 
-func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []term, tool string, limit int) ([]Hit, error) {
+func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []term, tool string, limit int, pathRecall bool) ([]Hit, error) {
 	match := buildMatch(terms)
 	if match == "" {
 		return nil, nil
@@ -237,13 +246,21 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 	perDB := candidateLimit
 	if len(e.dbs) > 1 {
 		perDB = candidateLimit / len(e.dbs)
-		if perDB < 60 {
-			perDB = 60
+		if perDB < 120 {
+			perDB = 120
 		}
 	}
-	const maxTotalCandidates = 1500
+	const maxTotalCandidates = 2500
+	var pathDocs [][]pathDoc
+	if pathRecall {
+		docs, err := e.loadPathIndex(ctx)
+		if err != nil {
+			return nil, err
+		}
+		pathDocs = docs
+	}
 	var candidates []candidate
-	for _, db := range e.dbs {
+	for dbIdx, db := range e.dbs {
 		cs, err := searchCandidates(ctx, db, match, tool, perDB)
 		if err != nil {
 			return nil, err
@@ -259,8 +276,37 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			}
 			return cs[i].id < cs[j].id
 		})
+		seen := make(map[string]struct{}, len(cs))
 		for rank := range cs {
 			cs[rank].base = 1.0 / (1.0 + 0.15*float64(rank))
+			seen[cs[rank].id] = struct{}{}
+		}
+		if pathRecall && len(pathDocs) > dbIdx && pathDocs[dbIdx] != nil {
+			pathLimit := 30
+			if len(originals) > 3 {
+				pathLimit = 45
+			}
+			ranked := rankPathDocs(pathDocs[dbIdx], originals, tool)
+			if len(ranked) > pathLimit {
+				ranked = ranked[:pathLimit]
+			}
+			ids := make([]string, 0, len(ranked))
+			for _, item := range ranked {
+				if _, dup := seen[item.doc.id]; dup {
+					continue
+				}
+				ids = append(ids, item.doc.id)
+			}
+			if len(ids) > 0 {
+				extra, err := fetchCandidatesByID(ctx, db, ids)
+				if err != nil {
+					return nil, err
+				}
+				for i := range extra {
+					extra[i].base = 0.8 / (1.0 + 0.15*float64(i))
+				}
+				cs = append(cs, extra...)
+			}
 		}
 		candidates = append(candidates, cs...)
 		if len(candidates) >= maxTotalCandidates {
@@ -326,7 +372,13 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			totalWeight += tokWeight
 			best := 0.0
 			strong := false
-			if _, ok := pathSet[tok]; ok {
+			pathExact := false
+			if pathRecall {
+				pathExact = hasWord(pathSet, tok)
+			} else {
+				_, pathExact = pathSet[tok]
+			}
+			if pathExact {
 				pathMatchBonus += 15.0
 				best = 1.0
 				strong = true
@@ -406,51 +458,119 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 				// lexicon to a word in this command's path, intent, or
 				// summary, treat the token as covered. This is what lets
 				// "undo" reach reset, revert, or amend even when the command
-				// never says "undo".
-				if !direct {
-					for _, syn := range lexicon[tok] {
-						if _, isStop := stopTokens[syn]; isStop {
-							continue
-						}
-						if _, ok := pathSet[syn]; ok {
-							score += 5.0
-							if best < 0.7 {
-								best = 0.7
+				// never says "undo". A curated lexicon word in the command
+				// path counts as a full path match so natural requests such as
+				// "create a ec2 instance" reach run-instances despite the
+				// literal verb differing.
+				if !direct || (pathRecall && best < 0.7) {
+					if !pathRecall {
+						for _, syn := range lexicon[tok] {
+							if _, isStop := stopTokens[syn]; isStop {
+								continue
 							}
-							conceptHits += 1.0
-							break
-						}
-						if hasPrefixToken(pathSet, syn) && len(syn) >= 3 {
-							score += 4.0
-							if best < 0.62 {
-								best = 0.62
+							if _, ok := pathSet[syn]; ok {
+								score += 5.0
+								if best < 0.7 {
+									best = 0.7
+								}
+								conceptHits += 1.0
+								break
 							}
-							conceptHits += 1.0
-							break
-						}
-						if _, ok := intentSet[syn]; ok {
-							score += 3.5
-							if best < 0.6 {
-								best = 0.6
+							if hasPrefixToken(pathSet, syn) && len(syn) >= 3 {
+								score += 4.0
+								if best < 0.62 {
+									best = 0.62
+								}
+								conceptHits += 1.0
+								break
 							}
-							conceptHits += 1.0
-							break
-						}
-						if hasPrefixToken(intentSet, syn) && len(syn) >= 3 {
-							score += 3.0
-							if best < 0.55 {
-								best = 0.55
+							if _, ok := intentSet[syn]; ok {
+								score += 3.5
+								if best < 0.6 {
+									best = 0.6
+								}
+								conceptHits += 1.0
+								break
 							}
-							conceptHits += 1.0
-							break
-						}
-						if _, ok := summarySet[syn]; ok {
-							score += 1.2
-							if best < 0.45 {
-								best = 0.45
+							if hasPrefixToken(intentSet, syn) && len(syn) >= 3 {
+								score += 3.0
+								if best < 0.55 {
+									best = 0.55
+								}
+								conceptHits += 1.0
+								break
 							}
-							conceptHits += 0.5
-							break
+							if _, ok := summarySet[syn]; ok {
+								score += 1.2
+								if best < 0.45 {
+									best = 0.45
+								}
+								conceptHits += 0.5
+								break
+							}
+						}
+					} else {
+						foundPathConcept := false
+						for _, syn := range lexicon[tok] {
+							if _, isStop := stopTokens[syn]; isStop {
+								continue
+							}
+							if hasWord(pathSet, syn) {
+								score += 5.0
+								pathMatchBonus += 15.0
+								best = 1.0
+								foundPathConcept = true
+								break
+							}
+							if hasPrefixToken(pathSet, syn) && len(syn) >= 3 {
+								score += 4.0
+								pathMatchBonus += 6.0
+								if best < 0.85 {
+									best = 0.85
+								}
+								conceptHits += 0.5
+								foundPathConcept = true
+								break
+							}
+						}
+						if !foundPathConcept {
+							for _, syn := range lexicon[tok] {
+								if _, isStop := stopTokens[syn]; isStop {
+									continue
+								}
+								if _, ok := intentSet[syn]; ok {
+									score += 3.5
+									if best < 0.6 {
+										best = 0.6
+									}
+									conceptHits += 1.0
+									break
+								}
+								if hasPrefixToken(intentSet, syn) && len(syn) >= 3 {
+									score += 3.0
+									if best < 0.55 {
+										best = 0.55
+									}
+									conceptHits += 1.0
+									break
+								}
+								if _, ok := summarySet[syn]; ok {
+									score += 1.2
+									if best < 0.45 {
+										best = 0.45
+									}
+									conceptHits += 0.5
+									break
+								}
+								if len(syn) >= 4 && hasPrefixToken(summarySet, syn) {
+									score += 0.8
+									if best < 0.4 {
+										best = 0.4
+									}
+									conceptHits += 0.5
+									break
+								}
+							}
 						}
 					}
 				}
@@ -562,23 +682,49 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			wantDirect := toSet(originals)
 			wantConcept := toSet(synonyms)
 			for _, pt := range pathTokens {
-				if _, ok := wantDirect[pt]; ok {
-					coveredPath++
+				if !pathRecall {
+					if _, ok := wantDirect[pt]; ok {
+						coveredPath++
+						continue
+					}
+					if _, ok := wantConcept[pt]; ok {
+						coveredPath++
+						continue
+					}
+					matchedWord := false
+					for _, tok := range originals {
+						if len(tok) >= 3 && strings.HasPrefix(pt, tok) {
+							matchedWord = true
+							break
+						}
+						for _, syn := range lexicon[tok] {
+							if syn == pt {
+								matchedWord = true
+								break
+							}
+						}
+						if matchedWord {
+							break
+						}
+					}
+					if matchedWord {
+						coveredPath++
+					}
 					continue
 				}
-				if _, ok := wantConcept[pt]; ok {
+				if hasWord(wantDirect, pt) || hasWord(wantConcept, pt) {
 					coveredPath++
 					continue
 				}
 				// Prefix and concept-prefix coverage for path words.
 				matchedWord := false
 				for _, tok := range originals {
-					if len(tok) >= 3 && strings.HasPrefix(pt, tok) {
+					if tokenMatchesWord(pt, tok) || (len(tok) >= 3 && strings.HasPrefix(pt, tok)) {
 						matchedWord = true
 						break
 					}
 					for _, syn := range lexicon[tok] {
-						if syn == pt {
+						if tokenMatchesWord(pt, syn) || strings.HasPrefix(pt, syn) {
 							matchedWord = true
 							break
 						}
@@ -605,6 +751,12 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 				score += pathMatchBonus * factor
 			}
 			score += 14.0 * pathCoveredRatio
+			// A multi-word command path fully explained by the query is a
+			// strong semantic match, for example "create a ec2 instance"
+			// reaching "ec2 run-instances" through the create/run concept.
+			if pathRecall && len(pathTokens) >= 2 && pathCoveredRatio >= 0.999 {
+				score += 10.0
+			}
 		}
 		if len(pathTokens) == len(originals) {
 			same := true

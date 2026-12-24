@@ -352,7 +352,12 @@ command instead of searching or downloading anything.
 
 1. The goal is matched against the spellbook with the deterministic search
    engine (no LLM).
-2. Up to 20 retrieved entries are serialized as grounded context. The model
+2. Up to 30 retrieved entries (bounded by a 64000 byte context budget) are
+   serialized as grounded context. Cast retrieval enables command-path recall
+   with intent-lexicon matching so natural phrasing such as "create a ec2
+   instance" reaches run-instances, and "attach a elastic ip" reaches both
+   allocate-address and associate-address, even when large AWS help text would
+   otherwise push those entries below the BM25 candidate cutoff. The model
    may only choose tools, commands, and flags that appear there; global flags
    are listed on service entries and inherited by completion.
 3. Every proposed argv is validated against the spellbook: the tool must
