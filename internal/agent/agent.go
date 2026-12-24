@@ -49,10 +49,10 @@ type Agent struct {
 	Client Completer
 
 	// MaxEntries bounds how many retrieved entries are sent to the model.
-	// Values below one default to 20.
+	// Values below one default to 30.
 	MaxEntries int
 	// ContextBudget bounds the size of the spellbook context in bytes.
-	// Values below one default to 40000.
+	// Values below one default to 64000.
 	ContextBudget int
 	// MaxSteps bounds the number of steps accepted from the model.
 	// Values below one default to 8.
@@ -66,8 +66,8 @@ func New(store spellbook.Catalog, client Completer) *Agent {
 		Store:         store,
 		Search:        search.NewFor(store),
 		Client:        client,
-		MaxEntries:    20,
-		ContextBudget: 40000,
+		MaxEntries:    30,
+		ContextBudget: 64000,
 		MaxSteps:      8,
 	}
 }
@@ -98,11 +98,11 @@ func (a *Agent) Propose(ctx context.Context, goal string) (Result, error) {
 	}
 	maxEntries := a.MaxEntries
 	if maxEntries <= 0 {
-		maxEntries = 20
+		maxEntries = 30
 	}
 	budget := a.ContextBudget
 	if budget <= 0 {
-		budget = 40000
+		budget = 64000
 	}
 	maxSteps := a.MaxSteps
 	if maxSteps <= 0 {
@@ -231,11 +231,11 @@ func splitGoalClauses(goal string) []string {
 func retrieveHits(ctx context.Context, eng *search.Engine, goal string, limit int) ([]search.Hit, error) {
 	clauses := splitGoalClauses(goal)
 	if len(clauses) <= 1 {
-		return eng.Search(ctx, goal, search.Options{Limit: limit})
+		return eng.Search(ctx, goal, search.Options{Limit: limit, PathRecall: true})
 	}
 	perClause := make([][]search.Hit, 0, len(clauses))
 	for _, clause := range clauses {
-		hits, err := eng.Search(ctx, clause, search.Options{Limit: limit})
+		hits, err := eng.Search(ctx, clause, search.Options{Limit: limit, PathRecall: true})
 		if err != nil {
 			return nil, err
 		}
