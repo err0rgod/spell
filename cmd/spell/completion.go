@@ -114,6 +114,10 @@ _spell() {
     fi
     return 0
 }
+# Enable zsh's navigable completion menu (Tab and arrow keys select candidates)
+# and load the complist module it needs.
+zmodload -i zsh/complist 2>/dev/null || true
+zstyle ':completion:*' menu yes select
 if (( $+functions[compdef] )); then
     compdef _spell spell
 fi

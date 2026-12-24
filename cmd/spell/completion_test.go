@@ -67,6 +67,8 @@ func TestCompletionScripts(t *testing.T) {
 				"_spell()",
 				"compdef _spell spell",
 				"compadd",
+				"zmodload -i zsh/complist",
+				"zstyle ':completion:*' menu yes select",
 				"command spell complete --line",
 				"--plain",
 			},
