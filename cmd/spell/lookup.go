@@ -322,7 +322,6 @@ func runCast(ctx context.Context, lib *spellbook.Library, goalParts []string, cf
 		return nil
 	}
 
-	fmt.Fprintf(w, "Goal: %s\n\n", result.Goal)
 	for i, p := range result.Proposals {
 		fmt.Fprintf(w, "[%d/%d] $ %s\n", i+1, len(result.Proposals), runner.FormatArgv(p.Argv))
 		for _, line := range strings.Split(p.Explanation, "\n") {
@@ -331,9 +330,7 @@ func runCast(ctx context.Context, lib *spellbook.Library, goalParts []string, cf
 		if p.Destructive {
 			fmt.Fprintln(w, "      warning: destructive command")
 		}
-		fmt.Fprintf(w, "      source: %s\n", p.EntryID)
 	}
-	fmt.Fprintf(w, "\nRetrieved %d spellbook entries; every command above is validated against them.\n", result.Retrieved)
 	if !cfg.run {
 		return nil
 	}
