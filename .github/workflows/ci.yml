@@ -38,6 +38,34 @@ jobs:
           "$BIN" list | head -5
           "$BIN" "undo last commit" -n 2
 
+  install-smoke:
+    name: Installer smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install latest release with install.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOME_DIR="$RUNNER_TEMP/spell-home"
+          rm -rf "$HOME_DIR"
+          mkdir -p "$HOME_DIR"
+          touch "$HOME_DIR/.zshrc" "$HOME_DIR/.bashrc"
+          HOME="$HOME_DIR" SHELL=/bin/zsh sh scripts/install.sh --dir "$HOME_DIR/.local/bin"
+          BIN="$HOME_DIR/.local/bin/spell"
+          test -x "$BIN"
+          "$BIN" --version
+          "$BIN" "undo last commit" -n 2 >/dev/null
+          test -s "$HOME_DIR/.local/share/spell/completion.bash"
+          test -s "$HOME_DIR/.local/share/spell/completion.zsh"
+          grep -q "completion.zsh" "$HOME_DIR/.zshrc"
+          grep -q "skip_global_compinit=1" "$HOME_DIR/.zshenv"
+          test -f "$HOME_DIR/.zsh/zsh-autocomplete/zsh-autocomplete.plugin.zsh"
+
   predictor:
     name: Build SpellPredictor module
     runs-on: ubuntu-latest

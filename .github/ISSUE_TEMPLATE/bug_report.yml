@@ -1,0 +1,49 @@
+---
+name: Bug report
+description: Report a reproducible bug in Spell
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Remove API keys, tokens, and other secrets
+        before posting logs or configuration.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the actual behavior and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include exact commands, the goal text for cast issues, or the key sequence for shell completion issues.
+      placeholder: |
+        1. Run `spell cast "..."`
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Spell version
+      description: Output of `spell --version`
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and shell
+      description: Operating system, shell and version, PowerShell/PSReadLine version if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      description: Paste sanitized command output or error messages. Never include keys or tokens.
+      render: text
+    validations:
+      required: false

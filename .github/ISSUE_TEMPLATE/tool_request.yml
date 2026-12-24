@@ -1,0 +1,27 @@
+---
+name: Tool request
+description: Request a new tool pack or help coverage for an existing pack
+labels: ["tool-request"]
+body:
+  - type: input
+    id: tool
+    attributes:
+      label: Tool name and version
+      description: Command name and the version you use.
+      placeholder: e.g. jq 1.7
+    validations:
+      required: true
+  - type: textarea
+    id: commands
+    attributes:
+      label: Commands or workflows
+      description: Which subcommands, flags, or examples are most important?
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: Linux, macOS, Windows, architecture.
+    validations:
+      required: false
