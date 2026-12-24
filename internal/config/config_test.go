@@ -20,14 +20,7 @@ func setEnv(t *testing.T, key, value string) {
 
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("SPELL_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
-	t.Setenv("SPELL_LLM_BASE_URL", "")
-	t.Setenv("SPELL_LLM_MODEL", "")
-	t.Setenv("SPELL_LLM_API_KEY", "")
-	t.Setenv("TOKENHARBOR_API_KEY", "")
-	os.Unsetenv("SPELL_LLM_BASE_URL")
-	os.Unsetenv("SPELL_LLM_MODEL")
-	os.Unsetenv("SPELL_LLM_API_KEY")
-	os.Unsetenv("TOKENHARBOR_API_KEY")
+	clearCastEnv(t)
 
 	p, path, err := Load()
 	if err != nil {
@@ -39,18 +32,44 @@ func TestLoadDefaults(t *testing.T) {
 	if p.BaseURL != DefaultBaseURL || p.Model != DefaultModel {
 		t.Fatalf("unexpected defaults: %+v", p)
 	}
-	if p.APIKey != "" {
-		t.Fatalf("expected empty API key without env")
+	if p.Mode != ModeServer || p.ResolvedMode() != ModeServer {
+		t.Fatalf("expected default mode %q, got %q", ModeServer, p.Mode)
 	}
-	if err := p.Validate(path); err == nil {
-		t.Fatal("expected missing key error")
+	if p.ServerURL != DefaultServerURL {
+		t.Fatalf("expected default server URL %q, got %q", DefaultServerURL, p.ServerURL)
 	}
-	var missing *MissingKeyError
-	if !errors.As(p.Validate(path), &missing) {
-		t.Fatalf("expected MissingKeyError, got %T", p.Validate(path))
+	if p.APIKey != "" || p.ServerToken != "" {
+		t.Fatalf("expected empty credentials without env")
 	}
-	if !strings.Contains(missing.Error(), "TOKENHARBOR_API_KEY") {
-		t.Fatalf("missing key error should mention env name: %v", missing)
+	if err := p.Validate(path); err != nil {
+		t.Fatalf("default server mode should validate without a key: %v", err)
+	}
+}
+
+func TestLoadAutoSelectsDirectWithAPIKey(t *testing.T) {
+	t.Setenv("SPELL_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	clearCastEnv(t)
+	t.Setenv("SPELL_LLM_API_KEY", "sk-test")
+
+	p, _, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if p.Mode != ModeDirect || p.ResolvedMode() != ModeDirect {
+		t.Fatalf("expected direct mode with API key, got %q", p.Mode)
+	}
+	if err := p.Validate("x"); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+
+	// An explicit server mode wins even when a direct key is present.
+	t.Setenv("SPELL_CAST_MODE", "server")
+	p, _, err = Load()
+	if err != nil {
+		t.Fatalf("Load with explicit server mode: %v", err)
+	}
+	if p.Mode != ModeServer {
+		t.Fatalf("explicit server mode not respected: %q", p.Mode)
 	}
 }
 
@@ -145,27 +164,32 @@ func clearCastEnv(t *testing.T) {
 	}
 }
 
-func TestLoadModeDefaultsToDirect(t *testing.T) {
+func TestLoadModeDefaultAndLegacyProvider(t *testing.T) {
 	t.Setenv("SPELL_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
 	clearCastEnv(t)
 
-	p, _, err := Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if p.Mode != ModeDirect || p.ResolvedMode() != ModeDirect {
-		t.Fatalf("expected default mode %q, got %q", ModeDirect, p.Mode)
-	}
-	if p.ServerURL != "" || p.ServerToken != "" {
-		t.Fatalf("expected empty server settings, got %+v", p)
-	}
-	// A struct literal without Mode must also behave as direct mode.
+	// A Provider struct literal without Mode keeps direct behavior so
+	// programmatic callers that only set an API key are not surprised.
 	legacy := Provider{APIKey: "k", BaseURL: "https://ok.test", Model: "m", TimeoutSec: 10}
 	if legacy.ResolvedMode() != ModeDirect {
 		t.Fatalf("empty mode should resolve to direct")
 	}
 	if err := legacy.Validate(""); err != nil {
 		t.Fatalf("legacy direct provider should validate: %v", err)
+	}
+
+	// Explicit server mode from the environment uses the hosted default URL
+	// when SPELL_CAST_SERVER_URL is not set.
+	t.Setenv("SPELL_CAST_MODE", "server")
+	p, _, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if p.Mode != ModeServer || p.ServerURL != DefaultServerURL || p.ServerToken != "" {
+		t.Fatalf("unexpected server defaults: %+v", p)
+	}
+	if err := p.Validate("x"); err != nil {
+		t.Fatalf("server mode should validate without a key: %v", err)
 	}
 }
 

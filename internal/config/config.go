@@ -16,8 +16,11 @@ import (
 )
 
 // Default provider settings. TokenHarbor is an OpenAI-compatible gateway.
+// The hosted spellweb server owns the default cast provider key; direct mode
+// is used when a provider API key is configured or selected explicitly.
 const (
 	DefaultBaseURL   = "https://tokenharbor.ai/v1"
+	DefaultServerURL = "https://spell.nirbhay.me"
 	DefaultModel     = "deepseek-v4.1-flash:free"
 	DefaultAPIKeyEnv = "TOKENHARBOR_API_KEY"
 	DefaultTimeout   = 60 * time.Second
@@ -34,14 +37,19 @@ const (
 
 // Provider holds settings for cast. In direct mode it describes the
 // OpenAI-compatible chat completions endpoint called with the user's API key.
-// In server mode it describes the cast proxy endpoint instead.
+// In server mode it describes the cast server (spellweb) that owns the
+// provider key.
 //
 // Fields:
-//   - Mode selects the backend: "direct" (default when empty) or "server".
+//   - Mode selects the backend: "direct" or "server". When empty, direct mode
+//     is assumed for programmatically constructed Providers; Load defaults to
+//     server mode unless a direct API key is configured.
 //   - BaseURL, Model, APIKey, APIKeyEnv, TimeoutSec, MaxTokens, Temperature
 //     configure direct mode.
-//   - ServerURL is the http(s) base URL of the cast proxy in server mode.
-//   - ServerToken is an optional bearer token sent to the cast proxy.
+//   - ServerURL is the http(s) base URL of the cast server in server mode.
+//     Load defaults it to DefaultServerURL.
+//   - ServerToken is an optional spellweb bearer token used for per-token
+//     quotas in server mode.
 type Provider struct {
 	Name        string  `json:"name,omitempty"`
 	Mode        string  `json:"mode,omitempty"`
@@ -59,6 +67,9 @@ type Provider struct {
 // Config is the full user configuration file shape.
 type Config struct {
 	Provider Provider `json:"provider"`
+	// Quiet makes shell integration only show live suggestions for command
+	// lines that start with the spell command word.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // MissingKeyError reports that cast cannot run because no API key is
@@ -96,16 +107,23 @@ func ConfigPath() (string, error) {
 //
 //	SPELL_LLM_BASE_URL, SPELL_LLM_MODEL, SPELL_LLM_API_KEY, SPELL_LLM_TIMEOUT_SECONDS,
 //	SPELL_CAST_MODE, SPELL_CAST_SERVER_URL, SPELL_CAST_TOKEN
+//
+// When no cast mode is configured explicitly, Load selects direct mode if a
+// provider API key is available and server mode otherwise. Server mode
+// defaults to DefaultServerURL so a fresh install can use the hosted cast
+// server's provider key without local configuration.
 func Load() (Provider, string, error) {
 	p := Provider{
 		Name:       "tokenharbor",
-		Mode:       ModeDirect,
+		Mode:       ModeServer,
 		BaseURL:    DefaultBaseURL,
 		Model:      DefaultModel,
 		APIKeyEnv:  DefaultAPIKeyEnv,
 		TimeoutSec: int(DefaultTimeout / time.Second),
 		MaxTokens:  DefaultMaxTokens,
+		ServerURL:  DefaultServerURL,
 	}
+	modeExplicit := false
 	path, err := ConfigPath()
 	if err != nil {
 		return p, "", err
@@ -122,6 +140,7 @@ func Load() (Provider, string, error) {
 		}
 		if file.Mode != "" {
 			p.Mode = file.Mode
+			modeExplicit = true
 		}
 		if file.BaseURL != "" {
 			p.BaseURL = file.BaseURL
@@ -166,6 +185,7 @@ func Load() (Provider, string, error) {
 	}
 	if v := strings.TrimSpace(os.Getenv("SPELL_CAST_MODE")); v != "" {
 		p.Mode = v
+		modeExplicit = true
 	}
 	if v := strings.TrimSpace(os.Getenv("SPELL_CAST_SERVER_URL")); v != "" {
 		p.ServerURL = v
@@ -173,14 +193,17 @@ func Load() (Provider, string, error) {
 	if v := strings.TrimSpace(os.Getenv("SPELL_CAST_TOKEN")); v != "" {
 		p.ServerToken = v
 	}
+	if p.APIKey == "" {
+		p.APIKey = resolveKey(p)
+	}
+	if !modeExplicit && p.APIKey != "" {
+		p.Mode = ModeDirect
+	}
 	p.Mode = NormalizeMode(p.Mode)
 	p.BaseURL = strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
 	p.ServerURL = strings.TrimRight(strings.TrimSpace(p.ServerURL), "/")
 	p.Model = strings.TrimSpace(p.Model)
 	p.ServerToken = strings.TrimSpace(p.ServerToken)
-	if p.APIKey == "" {
-		p.APIKey = resolveKey(p)
-	}
 	return p, path, nil
 }
 

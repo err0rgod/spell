@@ -28,8 +28,9 @@ spell                             interactive mode with inline ghost-text comple
   tool packs (or install from a local source directory), and `spell cast "goal"`
   retrieves spellbook entries, asks an OpenAI-compatible model to choose among
   them, and rejects any command that is not grounded in the retrieved entries.
-  Search and lookup never call the network, and without an API key everything
-  else keeps working.
+  Search and lookup never call the network. Cast uses the hosted server at
+  `https://spell.nirbhay.me` (with the server-held provider key) by default
+  when no local API key is configured, and everything else works offline.
 - **Execution is guarded.** Commands run as argv, never through a shell, and
   only after display plus confirmation. Destructive commands require typing
   `yes` interactively, and `--yes` never allows a destructive command unless
@@ -139,6 +140,11 @@ Set `SPELL_NO_ZSH_AUTOCOMPLETE` to skip the plugin; native zsh Tab completion
 from `spell completion zsh` still works without it, and the completion script
 runs `compinit` automatically when needed.
 
+Run `spell quiet on` (or set `SPELL_QUIET=1`) to limit live suggestions to
+command lines that start with the word `spell`. In quiet mode
+zsh-autocomplete stays silent for other commands, including directories and
+unrelated shell commands, while `spell ...` lines keep the live list.
+
 #### PowerShell predictive IntelliSense
 
 Windows PowerShell 5.1 with PSReadLine 2.0 keeps tab completion:
@@ -163,6 +169,14 @@ opt out of the module. Set `SPELL_NO_PREDICTION` to a non-empty value to
 disable predictive IntelliSense in the completion script at runtime, and set
 `SPELL_PSREADLINE_VIEW=InlineView` to start in the inline ghost-text view
 instead of the dropdown list.
+
+On spell command lines, Tab accepts the top suggestion even if the predictor
+is still warming up; it completes through `spell complete` instead of falling
+back to PowerShell's filesystem and directory completion. Run `spell quiet on`
+(or set `SPELL_QUIET=1`) to show only spell suggestions on spell lines and use
+normal PowerShell completion everywhere else; quiet mode sets
+`PredictionSource` to `Plugin` instead of `HistoryAndPlugin` so unrelated
+history suggestions do not appear. `spell quiet off` restores the default.
 
 Linux and macOS: bash, zsh, and fish tab completion works via
 `spell completion <shell>` or the `install.sh` setup. PowerShell 7.2+ on Linux
@@ -197,6 +211,7 @@ Environment overrides:
 | `SPELL_PACKS_URL` | pack source URL or local directory (default `https://github.com/err0rgod/spell/releases/latest/download`) |
 | `SPELL_PACK_PUBLIC_KEY` | optional Ed25519 public key (base64, hex, or PEM) that enables `packs.json.sig` verification and overrides the embedded key |
 | `SPELL_SPELLBOOK` | path to one SQLite database for development; bypasses installed and bootstrap packs |
+| `SPELL_QUIET` | boolean override for quiet suggestions (same as `spell quiet on` or `off`) |
 
 ## Command line
 
@@ -215,6 +230,7 @@ Environment overrides:
 | `spell complete --line L --cursor N` | completion suggestions for a partial command line |
 | `spell complete --line L --cursor N --plain` | one completion candidate per line, for shell scripts |
 | `spell completion <shell>` | print a completion script: `bash`, `zsh`, `fish`, or `powershell` |
+| `spell quiet [on|off]` | show or set quiet mode (live suggestions only for lines starting with `spell`) |
 
 In the interactive prompt (`spell` with no arguments), the selected suggestion
 is shown as dim ghost text after the cursor and all matching commands or flags
@@ -355,12 +371,12 @@ Provider configuration (defaults point at an OpenAI-compatible endpoint):
 
 | Setting | Default | Override |
 | --- | --- | --- |
-| mode | `direct` | `SPELL_CAST_MODE` or `provider.mode` (`direct` or `server`) |
+| mode | `server` unless a direct API key is set | `SPELL_CAST_MODE` or `provider.mode` (`direct` or `server`) |
 | base URL | `https://tokenharbor.ai/v1` | `SPELL_LLM_BASE_URL` or `provider.base_url` |
 | model | `deepseek-v4.1-flash:free` | `SPELL_LLM_MODEL` or `provider.model` |
 | API key | none | `TOKENHARBOR_API_KEY`, `SPELL_LLM_API_KEY`, or `provider.api_key` |
 | timeout | 60s | `SPELL_LLM_TIMEOUT_SECONDS` or `provider.timeout_seconds` |
-| cast server URL | none | `SPELL_CAST_SERVER_URL` or `provider.server_url` (server mode) |
+| cast server URL | `https://spell.nirbhay.me` | `SPELL_CAST_SERVER_URL` or `provider.server_url` (server mode) |
 | cast server token | none | `SPELL_CAST_TOKEN` or `provider.server_token` (server mode) |
 
 The config file lives at `os.UserConfigDir()/spell/config.json`
@@ -368,17 +384,35 @@ The config file lives at `os.UserConfigDir()/spell/config.json`
 
 ### Server-hosted cast
 
-In `server` mode the CLI does not need a provider API key. It sends the goal
-and the grounded prompt messages to a cast proxy at `SPELL_CAST_SERVER_URL`
-(`POST /v1/cast` with an optional `Authorization: Bearer <token>`) and
-validates the returned proposal against the local spellbook exactly as in
-direct mode. The proxy owns the provider key, quotas, and audit logging; see
-the companion repository [spellweb](https://github.com/err0rgod/spellweb).
+By default `spell cast` uses the hosted cast server at
+`https://spell.nirbhay.me` so a fresh install needs no provider API key. In
+server mode the CLI sends the goal to `POST /api/cast`; the server retrieves
+matching spellbook entries with its installed packs, calls the provider with
+the server-held key, validates every proposal against its spellbook, and
+returns the validated result. Anonymous requests are rate limited per IP and
+covered by the server-wide daily web cast cap. Set `SPELL_CAST_TOKEN` or
+`provider.server_token` to send a spellweb bearer token for per-token quotas
+and audit attribution. Set `SPELL_CAST_SERVER_URL` or `provider.server_url` to
+use another server.
+
+When `SPELL_CAST_MODE` and `provider.mode` are unset, configuring an API key
+(`TOKENHARBOR_API_KEY`, `SPELL_LLM_API_KEY`, or `provider.api_key`) selects
+direct mode automatically. Force either backend with `SPELL_CAST_MODE=direct`
+or `SPELL_CAST_MODE=server`. The companion repository
+[spellweb](https://github.com/err0rgod/spellweb) implements the server API,
+provider proxy, quotas, and audit logging.
 
 ```
-export SPELL_CAST_MODE=server
-export SPELL_CAST_SERVER_URL=https://cast.example.com
-export SPELL_CAST_TOKEN=sw_...
+export SPELL_CAST_SERVER_URL=https://spell.nirbhay.me
+export SPELL_CAST_TOKEN="$SPELLWEB_TOKEN"   # optional, per-token quota
+spell cast "undo last commit"
+```
+
+Direct mode with your own provider key:
+
+```
+export SPELL_CAST_MODE=direct
+export TOKENHARBOR_API_KEY=...
 spell cast "undo last commit"
 ```
 
