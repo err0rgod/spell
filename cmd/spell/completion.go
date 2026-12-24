@@ -63,6 +63,19 @@ _spell_complete() {
     return 0
 }
 complete -F _spell_complete spell
+
+# Cycle suggestions in place on Tab and Shift-Tab, like a menu, instead of
+# printing the candidate list again for ambiguous prefixes. Only bind when
+# readline is available (interactive bash); failures are ignored so sourcing
+# the script in non-interactive shells or minimal environments stays safe.
+if [ -n "${BASH_VERSION-}" ] && [ -n "${PS1+x}" ]; then
+    if bind "set show-all-if-ambiguous on" 2>/dev/null; then
+        bind "set completion-ignore-case on" 2>/dev/null || true
+        bind "set menu-complete-display-prefix on" 2>/dev/null || true
+        bind '"\t": menu-complete' 2>/dev/null || true
+        bind '"\e[Z": menu-complete-backward' 2>/dev/null || true
+    fi
+fi
 `
 
 // zshCompletionScript defines _spell and registers it with compdef when
