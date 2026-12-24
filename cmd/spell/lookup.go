@@ -258,20 +258,15 @@ func printHits(w io.Writer, hits []search.Hit, names map[string]string, cfg *cli
 	return nil
 }
 
-// newCastCompleter builds the Completer for the resolved cast mode: a server
-// proxy client when config.ModeServer is selected, otherwise the direct
-// provider client.
-func newCastCompleter(provider config.Provider) agent.Completer {
-	if provider.ResolvedMode() == config.ModeServer {
-		return agent.NewServerClient(provider.ServerURL, provider.ServerToken, provider.Timeout())
-	}
-	return agent.NewClient(provider)
-}
-
 // runCast resolves the goal with the cast agent and writes either the human
 // readable proposal list or, with --json, one result object to w. With
 // --json every failure writes {"error": "message"} to w and exits non-zero
 // without any stderr text; --json cannot be combined with --run.
+//
+// In server mode the CLI sends only the goal to the cast server's /api/cast
+// endpoint, which performs retrieval and validation against the server
+// spellbook with its own provider key. Direct mode retrieves and validates
+// locally as before.
 func runCast(ctx context.Context, lib *spellbook.Library, goalParts []string, cfg *cliConfig, w io.Writer) error {
 	if cfg.jsonOut && cfg.run {
 		return writeErrorJSON(w, "--json and --run cannot be combined; --json prints proposals only")
@@ -283,15 +278,6 @@ func runCast(ctx context.Context, lib *spellbook.Library, goalParts []string, cf
 			return writeErrorJSON(w, msg)
 		}
 		return &exitCoder{err: errors.New(msg), code: 2}
-	}
-	catalog := spellbook.Catalog(lib)
-	if tools, err := catalog.Tools(ctx); err != nil {
-		return fmt.Errorf("load tools: %w", err)
-	} else if len(tools) == 0 {
-		if cfg.jsonOut {
-			return writeErrorJSON(w, errNoTool.Error())
-		}
-		return errNoTool
 	}
 	provider, configPath, err := config.Load()
 	if err != nil {
@@ -306,14 +292,35 @@ func runCast(ctx context.Context, lib *spellbook.Library, goalParts []string, cf
 		}
 		return &castDisabledError{err: err}
 	}
-	ag := agent.New(catalog, newCastCompleter(provider))
-	result, err := ag.Propose(ctx, goal)
+	var result agent.Result
+	if provider.ResolvedMode() == config.ModeServer {
+		client := agent.NewServerCastClient(provider.ServerURL, provider.ServerToken, provider.Timeout())
+		result, err = client.Cast(ctx, goal)
+	} else {
+		catalog := spellbook.Catalog(lib)
+		if tools, err := catalog.Tools(ctx); err != nil {
+			return fmt.Errorf("load tools: %w", err)
+		} else if len(tools) == 0 {
+			if cfg.jsonOut {
+				return writeErrorJSON(w, errNoTool.Error())
+			}
+			return errNoTool
+		}
+		ag := agent.New(catalog, agent.NewClient(provider))
+		result, err = ag.Propose(ctx, goal)
+	}
 	if err != nil {
 		if cfg.jsonOut {
 			return writeErrorJSON(w, strings.TrimPrefix(err.Error(), "cast: "))
 		}
 		return fmt.Errorf("cast: %w", err)
 	}
+	return renderCastResult(ctx, cfg, w, result)
+}
+
+// renderCastResult writes the cast result as JSON or human-readable steps and
+// runs the proposed commands when --run is set.
+func renderCastResult(ctx context.Context, cfg *cliConfig, w io.Writer, result agent.Result) error {
 	if cfg.jsonOut {
 		return writeCastJSON(w, result)
 	}

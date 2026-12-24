@@ -35,6 +35,7 @@ Usage:
                              for editor and shell predictor integrations
   spell completion <shell>   print a completion script: bash, zsh, fish,
                              or powershell (alias pwsh)
+  spell quiet [on|off]       only show live shell suggestions for spell lines
   spell cast "goal" [-r]     grounded agent: propose (and optionally run)
 
 Tool packs:
@@ -77,10 +78,11 @@ For lookups, a trailing --json after the command path (spell gh pr create
 entry object, searches print an array of hits, and errors print {"error": ...}.
 
 Bootstrap packs (git and curl) are embedded in the binary. Run "spell add" to
-download larger tool packs on demand. Cast needs TOKENHARBOR_API_KEY or
-SPELL_LLM_API_KEY in direct mode; set SPELL_CAST_MODE=server and
-SPELL_CAST_SERVER_URL (with optional SPELL_CAST_TOKEN) to use a cast proxy.
-Everything else works offline.
+download larger tool packs on demand. Cast uses the hosted cast server at
+https://spell.nirbhay.me by default (POST /api/cast), so no provider key is
+needed. Set SPELL_CAST_SERVER_URL and optional SPELL_CAST_TOKEN for another
+server, or SPELL_CAST_MODE=direct with TOKENHARBOR_API_KEY or SPELL_LLM_API_KEY
+to call a provider directly. Everything else works offline.
 `
 
 // version is the CLI version string. It is a variable so release builds can
@@ -180,7 +182,7 @@ var flagArity = map[string]bool{
 var reservedWords = map[string]bool{
 	"cast": true, "help": true, "version": true,
 	"list": true, "add": true, "remove": true, "rm": true, "update": true,
-	"tool": true, "complete": true, "completion": true,
+	"tool": true, "complete": true, "completion": true, "quiet": true,
 }
 
 // splitFlags separates spell flag tokens from positional tokens. Go's flag
@@ -318,6 +320,9 @@ func run(args []string) error {
 	// print the pack usage and `spell completion --help` prints the
 	// completion usage. Both work without opening the spellbook.
 	if handled, err := maybeRunPackCommand(context.Background(), args); handled {
+		return err
+	}
+	if handled, err := maybeRunQuietCommand(args, os.Stdout); handled {
 		return err
 	}
 	if handled, err := maybeRunCompletionCommand(args, os.Stdout); handled {

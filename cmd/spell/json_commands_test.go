@@ -600,10 +600,11 @@ func TestRunCastJSONMissingGoal(t *testing.T) {
 func TestRunCastJSONDirectMissingKey(t *testing.T) {
 	lib := testLibrary(t)
 	t.Setenv("SPELL_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
-	for _, key := range []string{"SPELL_LLM_API_KEY", "TOKENHARBOR_API_KEY", "SPELL_CAST_MODE", "SPELL_CAST_SERVER_URL", "SPELL_CAST_TOKEN"} {
+	for _, key := range []string{"SPELL_LLM_API_KEY", "TOKENHARBOR_API_KEY", "SPELL_CAST_SERVER_URL", "SPELL_CAST_TOKEN"} {
 		t.Setenv(key, "")
 		os.Unsetenv(key)
 	}
+	t.Setenv("SPELL_CAST_MODE", "direct")
 	var buf bytes.Buffer
 	err := runCast(context.Background(), lib, []string{"amend the last commit"}, &cliConfig{jsonOut: true}, &buf)
 	if err == nil {
@@ -619,25 +620,65 @@ func TestRunCastJSONDirectMissingKey(t *testing.T) {
 	}
 }
 
-func fakeCastServer(t *testing.T, reply string) (*httptest.Server, *string) {
+func hostedCastJSON(body string) string {
+	return `{"goal":"amend the last commit","proposals":[` + body + `],"note":"","retrieved":2,"model":"server-model"}`
+}
+
+func fakeHostedCastServer(t *testing.T, reply string) (*httptest.Server, *string) {
 	t.Helper()
 	var gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		if r.URL.Path != "/v1/cast" {
+		if r.URL.Path != "/api/cast" {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"content": reply, "model": "server-model"})
+		_, _ = w.Write([]byte(reply))
 	}))
 	t.Cleanup(srv.Close)
 	return srv, &gotAuth
 }
 
-func TestRunCastJSONServerMode(t *testing.T) {
+func TestRunCastJSONDefaultServerMode(t *testing.T) {
 	lib := testLibrary(t)
-	srv, gotAuth := fakeCastServer(t, `{"steps":[{"argv":["git","commit","--amend"],"explanation":"Amend the last commit."}],"note":""}`)
+	proposal := `{"argv":["git","commit","--amend"],"explanation":"Amend the last commit.","entry_id":"git:commit","tool":"git","risk_hints":[],"destructive":false}`
+	srv, gotAuth := fakeHostedCastServer(t, hostedCastJSON(proposal))
+	t.Setenv("SPELL_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	for _, key := range []string{"SPELL_LLM_API_KEY", "TOKENHARBOR_API_KEY", "SPELL_CAST_MODE", "SPELL_CAST_TOKEN"} {
+		t.Setenv(key, "")
+		os.Unsetenv(key)
+	}
+	// No mode, API key, or token: cast defaults to the hosted server and
+	// sends the request without an Authorization header.
+	t.Setenv("SPELL_CAST_SERVER_URL", srv.URL)
+	var buf bytes.Buffer
+	if err := runCast(context.Background(), lib, []string{"amend the last commit"}, &cliConfig{jsonOut: true}, &buf); err != nil {
+		t.Fatalf("runCast: %v", err)
+	}
+	if *gotAuth != "" {
+		t.Fatalf("auth = %q, want empty", *gotAuth)
+	}
+	var got castResultJSON
+	decodeJSON(t, buf.Bytes(), &got)
+	if got.Goal != "amend the last commit" || got.Model != "server-model" || got.Retrieved != 2 {
+		t.Fatalf("unexpected result: %+v", got)
+	}
+	if len(got.Proposals) != 1 || strings.Join(got.Proposals[0].Argv, " ") != "git commit --amend" {
+		t.Fatalf("unexpected proposals: %+v", got.Proposals)
+	}
+	if got.Proposals[0].EntryID != "git:commit" || got.Proposals[0].Tool != "git" {
+		t.Fatalf("unexpected proposal source: %+v", got.Proposals[0])
+	}
+	if !strings.HasPrefix(strings.TrimSpace(buf.String()), "{") || strings.Count(buf.String(), "{") < 1 {
+		t.Fatalf("expected JSON object output, got %q", buf.String())
+	}
+}
+
+func TestRunCastJSONServerModeWithToken(t *testing.T) {
+	lib := testLibrary(t)
+	proposal := `{"argv":["git","commit","--amend"],"explanation":"Amend the last commit.","entry_id":"git:commit","tool":"git","risk_hints":[],"destructive":false}`
+	srv, gotAuth := fakeHostedCastServer(t, hostedCastJSON(proposal))
 	t.Setenv("SPELL_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
 	for _, key := range []string{"SPELL_LLM_API_KEY", "TOKENHARBOR_API_KEY"} {
 		t.Setenv(key, "")
@@ -652,20 +693,6 @@ func TestRunCastJSONServerMode(t *testing.T) {
 	}
 	if *gotAuth != "Bearer sw_test_token" {
 		t.Fatalf("auth = %q", *gotAuth)
-	}
-	var got castResultJSON
-	decodeJSON(t, buf.Bytes(), &got)
-	if got.Goal != "amend the last commit" || got.Model != "server-model" || got.Retrieved == 0 {
-		t.Fatalf("unexpected result: %+v", got)
-	}
-	if len(got.Proposals) != 1 || strings.Join(got.Proposals[0].Argv, " ") != "git commit --amend" {
-		t.Fatalf("unexpected proposals: %+v", got.Proposals)
-	}
-	if got.Proposals[0].EntryID != "git:commit" || got.Proposals[0].Tool != "git" {
-		t.Fatalf("unexpected proposal source: %+v", got.Proposals[0])
-	}
-	if !strings.HasPrefix(strings.TrimSpace(buf.String()), "{") || strings.Count(buf.String(), "{") < 1 {
-		t.Fatalf("expected JSON object output, got %q", buf.String())
 	}
 }
 
@@ -705,7 +732,8 @@ func TestRunCastJSONServerModeUnauthorized(t *testing.T) {
 
 func TestRunCastTextStillPrintsHumanOutput(t *testing.T) {
 	lib := testLibrary(t)
-	srv, _ := fakeCastServer(t, `{"steps":[{"argv":["git","commit","--amend"],"explanation":"Amend the last commit."}],"note":""}`)
+	proposal := `{"argv":["git","commit","--amend"],"explanation":"Amend the last commit.","entry_id":"git:commit","tool":"git","risk_hints":[],"destructive":false}`
+	srv, _ := fakeHostedCastServer(t, hostedCastJSON(proposal))
 	t.Setenv("SPELL_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
 	for _, key := range []string{"SPELL_LLM_API_KEY", "TOKENHARBOR_API_KEY"} {
 		t.Setenv(key, "")

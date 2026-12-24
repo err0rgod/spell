@@ -137,6 +137,40 @@ zstyle ':completion:*:unambiguous' format '' 2>/dev/null || true
 if (( $+functions[compdef] )); then
     compdef _spell spell
 fi
+# Quiet mode (spell quiet on): restrict zsh-autocomplete's live suggestions
+# to command lines that start with the spell command word.
+typeset -g _spell_quiet=0
+if (( $+commands[spell] )) && [[ "$(command spell quiet --check 2>/dev/null)" == "on" ]]; then
+    _spell_quiet=1
+fi
+_spell_quiet_command_line() {
+    local line="${BUFFER#"${BUFFER%%[![:space:]]*}"}"
+    local word="${line%%[[:space:]]*}"
+    word="${(Q)word}"
+    word="${word##*/}"
+    [[ "$word" == "spell" || "$word" == "spell.exe" ]]
+}
+_spell_quiet_wrap_autocomplete() {
+    (( _spell_quiet )) || return 0
+    (( $+functions[.autocomplete:async:complete] )) || return 0
+    (( ! $+functions[.autocomplete:async:complete:_spell_orig] )) || return 0
+    functions[.autocomplete:async:complete:_spell_orig]="$functions[.autocomplete:async:complete]"
+    .autocomplete:async:complete() {
+        if [[ -z "${BUFFER-}" ]] || ! _spell_quiet_command_line; then
+            .autocomplete__async-reset-state 2>/dev/null
+            builtin zle -Rc 2>/dev/null
+            return 0
+        fi
+        .autocomplete:async:complete:_spell_orig "$@"
+    }
+}
+_spell_quiet_wrap_autocomplete
+if (( _spell_quiet )) && (( $+functions[.autocomplete:async:complete] )); then
+    autoload -Uz add-zsh-hook 2>/dev/null || true
+    if (( $+functions[add-zsh-hook] )); then
+        add-zsh-hook precmd _spell_quiet_wrap_autocomplete
+    fi
+fi
 `
 
 // fishCompletionScript defines __spell_complete and registers it for spell.
@@ -168,6 +202,32 @@ complete -c spell -f -a '(__spell_complete)'
 // script unchanged and any predictor failure leaves the tab completer intact.
 // Keep this script ASCII-only and avoid PowerShell 7-only syntax at parse time.
 const powershellCompletionScript = `# PowerShell completion for spell
+function Test-SpellCompletionLine {
+    param([string]$Line)
+    if ([string]::IsNullOrEmpty($Line)) { return $false }
+    $text = $Line.TrimStart()
+    if ([string]::IsNullOrEmpty($text)) { return $false }
+    if ($text.StartsWith('&')) { $text = $text.Substring(1).TrimStart() }
+    if ([string]::IsNullOrEmpty($text)) { return $false }
+    $word = ''
+    if ($text[0] -eq '"' -or $text[0] -eq "'") {
+        $quote = $text[0]
+        $end = $text.IndexOf($quote, 1)
+        if ($end -lt 0) { $end = $text.Length }
+        $word = $text.Substring(1, $end - 1)
+    } else {
+        $end = $text.Length
+        for ($i = 0; $i -lt $text.Length; $i++) {
+            $ch = $text[$i]
+            if ($ch -eq ' ' -or $ch -eq [char]9) { $end = $i; break }
+        }
+        $word = $text.Substring(0, $end)
+    }
+    $slash = $word.LastIndexOfAny([char[]]@('\', '/'))
+    if ($slash -ge 0) { $word = $word.Substring($slash + 1) }
+    return ($word -ieq 'spell' -or $word -ieq 'spell.exe')
+}
+
 Register-ArgumentCompleter -Native -CommandName spell -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
     try {
@@ -290,39 +350,91 @@ if ($PSVersionTable.PSVersion -ge [version]'7.2') {
                         if ($env:SPELL_PSREADLINE_VIEW -eq 'InlineView') {
                             $spellView = 'InlineView'
                         }
+                        $spellQuiet = $false
+                        try {
+                            $spellQuietOut = @(& spell quiet --check 2>$null)
+                            if ($spellQuietOut.Count -gt 0 -and ([string]$spellQuietOut[0]).Trim() -eq 'on') {
+                                $spellQuiet = $true
+                            }
+                        } catch {
+                            $spellQuiet = $false
+                        }
+                        $spellPredictionSource = 'HistoryAndPlugin'
+                        if ($spellQuiet) {
+                            $spellPredictionSource = 'Plugin'
+                        }
                         $spellPredictionEnabled = $false
                         try {
-                            Set-PSReadLineOption -PredictionSource HistoryAndPlugin -PredictionViewStyle $spellView -ErrorAction Stop
+                            Set-PSReadLineOption -PredictionSource $spellPredictionSource -PredictionViewStyle $spellView -ErrorAction Stop
                             $spellPredictionEnabled = $true
                         } catch {
-                            try {
-                                Set-PSReadLineOption -PredictionSource Plugin -PredictionViewStyle $spellView -ErrorAction Stop
-                                $spellPredictionEnabled = $true
-                            } catch {
-                                $spellPredictionEnabled = $false
+                            if ($spellPredictionSource -ne 'Plugin') {
+                                try {
+                                    Set-PSReadLineOption -PredictionSource Plugin -PredictionViewStyle $spellView -ErrorAction Stop
+                                    $spellPredictionEnabled = $true
+                                } catch {
+                                    $spellPredictionEnabled = $false
+                                }
                             }
                         }
                         if ($spellPredictionEnabled) {
                             try {
                                 Set-PSReadLineKeyHandler -Key Tab -ScriptBlock {
                                     param($key, $arg)
+                                    $spellLine = ''
+                                    $spellCursor = 0
                                     try {
-                                        $spellLine = ''
-                                        $spellCursor = 0
                                         [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$spellLine, [ref]$spellCursor)
-                                        $spellBefore = $spellLine
-                                        [Microsoft.PowerShell.PSConsoleReadLine]::NextSuggestion($key, $arg)
-                                        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$spellLine, [ref]$spellCursor)
-                                        if ($spellLine -ne $spellBefore) { return }
-                                        [Microsoft.PowerShell.PSConsoleReadLine]::AcceptSuggestion($key, $arg)
-                                        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$spellLine, [ref]$spellCursor)
-                                        if ($spellLine -ne $spellBefore) { return }
-                                        [Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext($key, $arg)
                                     } catch {
+                                        return
+                                    }
+                                    if (-not (Test-SpellCompletionLine $spellLine)) {
                                         try {
                                             [Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext($key, $arg)
                                         } catch {
                                         }
+                                        return
+                                    }
+                                    $spellBefore = $spellLine
+                                    # InlineView accepts with AcceptSuggestion; ListView selects
+                                    # the top item with NextSuggestion. Never fall back to
+                                    # filesystem completion on a spell line.
+                                    try {
+                                        [Microsoft.PowerShell.PSConsoleReadLine]::AcceptSuggestion($key, $arg)
+                                        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$spellLine, [ref]$spellCursor)
+                                        if ($spellLine -ne $spellBefore) { return }
+                                        [Microsoft.PowerShell.PSConsoleReadLine]::NextSuggestion($key, $arg)
+                                        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$spellLine, [ref]$spellCursor)
+                                        if ($spellLine -ne $spellBefore) { return }
+                                    } catch {
+                                    }
+                                    $spellTrimmed = $spellLine.TrimStart()
+                                    if ($spellTrimmed -notmatch '\s') { return }
+                                    if ($spellCursor -lt $spellLine.Length) { return }
+                                    $spellStripped = $spellTrimmed -replace '^\S+\s*', ''
+                                    $spellLines = @()
+                                    try {
+                                        $spellLines = @(& spell complete "--line=$spellStripped" "--cursor=$($spellStripped.Length)" --plain 2>$null)
+                                    } catch {
+                                        return
+                                    }
+                                    $spellCandidate = $null
+                                    foreach ($spellItem in $spellLines) {
+                                        if (-not [string]::IsNullOrWhiteSpace([string]$spellItem)) {
+                                            $spellCandidate = [string]$spellItem
+                                            break
+                                        }
+                                    }
+                                    if ($null -eq $spellCandidate) { return }
+                                    $spellTokenStart = $spellLine.Length
+                                    while ($spellTokenStart -gt 0) {
+                                        $spellChar = $spellLine[$spellTokenStart - 1]
+                                        if ($spellChar -eq ' ' -or $spellChar -eq [char]9) { break }
+                                        $spellTokenStart--
+                                    }
+                                    try {
+                                        [Microsoft.PowerShell.PSConsoleReadLine]::Replace($spellTokenStart, $spellLine.Length - $spellTokenStart, $spellCandidate)
+                                    } catch {
                                     }
                                 } -ErrorAction Stop
                             } catch {

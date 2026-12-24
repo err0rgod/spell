@@ -461,13 +461,13 @@ build_pwsh_block() {
   completion_path="${1:-}"
   dir="$(ps_sq_escape "$INSTALL_DIR")"
   printf '%s\n' '# >>> spell >>>'
+  printf '%s\n' \
+    "if ((\$env:PATH -split [IO.Path]::PathSeparator) -notcontains '$dir') { \$env:PATH = '$dir' + [IO.Path]::PathSeparator + \$env:PATH }"
   if [ -n "$completion_path" ]; then
     comp="$(ps_sq_escape "$completion_path")"
     printf '%s\n' "if (Test-Path '$comp') { . '$comp' }"
   fi
-  printf '%s\n' \
-    "if ((\$env:PATH -split [IO.Path]::PathSeparator) -notcontains '$dir') { \$env:PATH = '$dir' + [IO.Path]::PathSeparator + \$env:PATH }" \
-    '# <<< spell <<<'
+  printf '%s\n' '# <<< spell <<<'
 }
 
 # resolve_pwsh_profile prints the PowerShell 7 current user profile path,
