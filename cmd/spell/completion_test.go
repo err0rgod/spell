@@ -55,6 +55,9 @@ func TestCompletionScripts(t *testing.T) {
 				"complete -F _spell_complete spell",
 				"command spell complete --line",
 				"--plain",
+				"menu-complete",
+				"menu-complete-backward",
+				"show-all-if-ambiguous",
 			},
 		},
 		{
