@@ -17,13 +17,19 @@
 #   SPELL_NO_PREDICTOR     set to a non-empty value to skip the SpellPredictor
 #                          module only (PowerShell 7 tab completion and the
 #                          pwsh profile are still installed)
+#   SPELL_NO_ZSH_AUTOCOMPLETE
+#                          set to a non-empty value to skip installing the
+#                          optional zsh-autocomplete plugin (live type-ahead
+#                          suggestions in zsh)
 #
 # The installer adds the install directory to PATH in ~/.profile and in the
 # rc files of detected shells, and installs completion for bash, zsh, and
-# fish. When PowerShell 7.2 or newer (pwsh) is on PATH, it also installs
-# PowerShell completion and the SpellPredictor predictive IntelliSense module
-# under ~/.local/share/spell and adds PATH plus completion to the pwsh
-# current user profile.
+# fish. For zsh it also installs the optional zsh-autocomplete plugin when
+# git is available, giving live type-ahead suggestions like PowerShell
+# predictive IntelliSense. When PowerShell 7.2 or newer (pwsh) is on PATH, it
+# also installs PowerShell completion and the SpellPredictor predictive
+# IntelliSense module under ~/.local/share/spell and adds PATH plus
+# completion to the pwsh current user profile.
 set -eu
 
 REPO="err0rgod/spell"
@@ -32,6 +38,7 @@ INSTALL_DIR="${SPELL_INSTALL_DIR:-}"
 NO_MODIFY_PATH="${SPELL_NO_MODIFY_PATH:-}"
 NO_COMPLETION="${SPELL_NO_COMPLETION:-}"
 NO_PREDICTOR="${SPELL_NO_PREDICTOR:-}"
+NO_ZSH_AUTOCOMPLETE="${SPELL_NO_ZSH_AUTOCOMPLETE:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -198,6 +205,109 @@ ensure_block() {
     fi
   fi
   upsert_block "$file" "$block_file"
+}
+
+# insert_before_marker prints FILE with BLOCK_FILE inserted immediately before
+# the first line equal to MARKER. When MARKER is absent the block is appended.
+insert_before_marker() {
+  file="$1"
+  block_file="$2"
+  marker="$3"
+  BLOCK_FILE="$block_file" MARKER="$marker" awk '
+    BEGIN {
+      block = ""
+      while ((getline line < ENVIRON["BLOCK_FILE"]) > 0) {
+        block = block line "\n"
+      }
+      close(ENVIRON["BLOCK_FILE"])
+      marker = ENVIRON["MARKER"]
+      done = 0
+    }
+    {
+      if (!done && $0 == marker) {
+        printf "%s\n", block
+        done = 1
+      }
+      print
+    }
+    END {
+      if (!done) {
+        printf "%s\n", block
+      }
+    }
+  ' "$file"
+}
+# setup_zsh_autocomplete installs the optional zsh-autocomplete plugin and
+# wires it into ~/.zshrc and ~/.zshenv so zsh shows live type-ahead
+# suggestions as the user types, similar to PowerShell predictive
+# IntelliSense. Failure is a warning; the native zsh tab menu installed by
+# spell completion zsh still works without the plugin.
+setup_zsh_autocomplete() {
+  plugin_dir="$HOME_DIR/.zsh/zsh-autocomplete"
+  plugin_file="$plugin_dir/zsh-autocomplete.plugin.zsh"
+  if [ ! -f "$plugin_file" ]; then
+    if ! command -v git >/dev/null 2>&1; then
+      warn "git not found; skipping optional zsh-autocomplete live suggestions"
+      return 1
+    fi
+    if ! mkdir -p "$(dirname "$plugin_dir")"; then
+      warn "could not create $(dirname "$plugin_dir"); skipping zsh-autocomplete"
+      return 1
+    fi
+    if ! git clone --depth 1 --quiet https://github.com/marlonrichert/zsh-autocomplete.git "$plugin_dir" >/dev/null 2>&1; then
+      rm -rf "$plugin_dir"
+      warn "could not install zsh-autocomplete; zsh tab completion still works"
+      return 1
+    fi
+  fi
+  # zsh-autocomplete initializes completion itself; skip_global_compinit=1 in
+  # ~/.zshenv keeps the system compinit from running first.
+  zshenv="$HOME_DIR/.zshenv"
+  if ! grep -qs 'skip_global_compinit=1' "$zshenv"; then
+    if [ -s "$zshenv" ] && [ -n "$(tail -c 1 "$zshenv" 2>/dev/null)" ]; then
+      printf '\n' >>"$zshenv" || true
+    fi
+    if ! printf '%s\n' '# Added by spell for zsh-autocomplete.' 'skip_global_compinit=1' >>"$zshenv"; then
+      warn "could not update $zshenv; zsh-autocomplete may not load correctly"
+    fi
+  fi
+  zshrc="$HOME_DIR/.zshrc"
+  if [ ! -e "$zshrc" ]; then
+    if ! : >"$zshrc" 2>/dev/null; then
+      warn "could not create $zshrc; skipping zsh-autocomplete"
+      return 1
+    fi
+  fi
+  if ! grep -qs 'zsh-autocomplete.plugin.zsh' "$zshrc"; then
+    plugin_block="$(mktemp "${BLOCK_TMP}/zsh-autocomplete.XXXXXX")" || return 1
+    cat >"$plugin_block" <<'EOF'
+# >>> spell zsh-autocomplete >>>
+if [ -f "$HOME/.zsh/zsh-autocomplete/zsh-autocomplete.plugin.zsh" ]; then
+    source "$HOME/.zsh/zsh-autocomplete/zsh-autocomplete.plugin.zsh"
+fi
+# <<< spell zsh-autocomplete <<<
+EOF
+    ztmp="$(mktemp "$(dirname "$zshrc")/.spell.XXXXXX")" || {
+      warn "could not create a temporary file for $zshrc"
+      return 1
+    }
+    if insert_before_marker "$zshrc" "$plugin_block" '# >>> spell >>>' >"$ztmp"; then
+      if cmp -s "$ztmp" "$zshrc"; then
+        rm -f "$ztmp"
+      elif cat "$ztmp" >"$zshrc"; then
+        rm -f "$ztmp"
+      else
+        warn "could not update $zshrc"
+        rm -f "$ztmp"
+        return 1
+      fi
+    else
+      warn "could not update $zshrc"
+      rm -f "$ztmp"
+      return 1
+    fi
+  fi
+  return 0
 }
 
 # completion_valid rejects output that does not look like a completion script
@@ -484,6 +594,7 @@ PWSH_VERSION=""
 PWSH_PROFILE=""
 PWSH_PROFILE_OK=0
 PREDICTOR_STATE=""
+ZSH_AUTOCOMPLETE_STATE=""
 
 if [ -z "$NO_COMPLETION" ]; then
   # PowerShell 7.2+ supports PSReadLine predictive IntelliSense through the
@@ -562,6 +673,15 @@ if [ -z "$NO_MODIFY_PATH" ]; then
 
   if [ "$zsh_in_use" = "1" ]; then
     zsh_rc="$HOME_DIR/.zshrc"
+    if [ -z "$NO_COMPLETION" ] && [ -z "$NO_ZSH_AUTOCOMPLETE" ]; then
+      if setup_zsh_autocomplete; then
+        ZSH_AUTOCOMPLETE_STATE="installed"
+      else
+        ZSH_AUTOCOMPLETE_STATE="failed"
+      fi
+    elif [ -n "$NO_ZSH_AUTOCOMPLETE" ]; then
+      ZSH_AUTOCOMPLETE_STATE="skipped"
+    fi
     zsh_source=""
     if [ -n "$DATA_DIR" ] && [ -z "$NO_COMPLETION" ] && [ -f "$zsh_completion" ]; then
       zsh_source='$HOME/.local/share/spell/completion.zsh'
@@ -666,6 +786,20 @@ elif [ "$PWSH_OK" = "1" ]; then
   else
     echo "PowerShell 7 profile was not updated because PowerShell completion was not installed."
   fi
+fi
+
+if [ -n "$ZSH_AUTOCOMPLETE_STATE" ]; then
+  case "$ZSH_AUTOCOMPLETE_STATE" in
+    installed)
+      echo "zsh-autocomplete installed: zsh shows live suggestions as you type, like PowerShell predictive IntelliSense."
+      ;;
+    skipped)
+      echo "zsh-autocomplete live suggestions were skipped (SPELL_NO_ZSH_AUTOCOMPLETE is set); zsh keeps tab completion."
+      ;;
+    *)
+      echo "zsh-autocomplete live suggestions were not installed; zsh keeps tab completion."
+      ;;
+  esac
 fi
 
 echo "Restart your shell or open a new terminal, then run: spell list"
