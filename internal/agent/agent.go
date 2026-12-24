@@ -51,7 +51,7 @@ type Agent struct {
 	// Values below one default to 20.
 	MaxEntries int
 	// ContextBudget bounds the size of the spellbook context in bytes.
-	// Values below one default to 16000.
+	// Values below one default to 40000.
 	ContextBudget int
 	// MaxSteps bounds the number of steps accepted from the model.
 	// Values below one default to 8.
@@ -66,7 +66,7 @@ func New(store spellbook.Catalog, client Completer) *Agent {
 		Search:        search.NewFor(store),
 		Client:        client,
 		MaxEntries:    20,
-		ContextBudget: 16000,
+		ContextBudget: 40000,
 		MaxSteps:      8,
 	}
 }
@@ -101,7 +101,7 @@ func (a *Agent) Propose(ctx context.Context, goal string) (Result, error) {
 	}
 	budget := a.ContextBudget
 	if budget <= 0 {
-		budget = 16000
+		budget = 40000
 	}
 	maxSteps := a.MaxSteps
 	if maxSteps <= 0 {
@@ -145,8 +145,9 @@ func (a *Agent) Propose(ctx context.Context, goal string) (Result, error) {
 		res.Note = fmt.Sprintf("No spellbook entries match %q.", goal)
 		return res, nil
 	}
-	sortContext(retrieved)
 
+	// Keep the deterministic search relevance order when building the prompt:
+	// the most relevant entries must be the first to fit the context budget.
 	messages := buildMessages(goal, retrieved, budget)
 	var content string
 	if gc, ok := a.Client.(GoalCompleter); ok {
