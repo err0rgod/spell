@@ -282,3 +282,45 @@ func TestUnicodeSuffixIsSafe(t *testing.T) {
 		t.Fatalf("unexpected suffix for Über: %q", cmd.Append)
 	}
 }
+
+func TestFlagCompletionSkipsUsedAndAwaitingValue(t *testing.T) {
+	store := testbook.BuildStore(t)
+	eng := complete.New(store)
+
+	// While typing the value of a value-taking flag, do not suggest flags.
+	for _, line := range []string{"git commit -m ", "git commit --message ", "git commit -am ", "terraform plan -var "} {
+		if s := suggest(t, eng, line, len(line)); len(s) != 0 {
+			t.Fatalf("expected no suggestions while awaiting value for %q, got %+v", line, s)
+		}
+	}
+
+	// Once a flag is used, a non-repeatable flag must not be suggested again.
+	s := suggest(t, eng, "git commit -m hello ", len("git commit -m hello "))
+	if find(s, "-m") != nil || find(s, "--message") != nil {
+		t.Fatalf("used message flag still suggested: %+v", s)
+	}
+	if find(s, "--amend") == nil {
+		t.Fatalf("expected unused --amend suggestion: %+v", s)
+	}
+	s = suggest(t, eng, "git commit --amend ", len("git commit --amend "))
+	if find(s, "--amend") != nil {
+		t.Fatalf("used --amend still suggested: %+v", s)
+	}
+	if find(s, "--message") == nil {
+		t.Fatalf("expected unused --message suggestion: %+v", s)
+	}
+	s = suggest(t, eng, "git commit -mhello ", len("git commit -mhello "))
+	if find(s, "-m") != nil || find(s, "--message") != nil {
+		t.Fatalf("attached value did not mark -m used: %+v", s)
+	}
+	s = suggest(t, eng, "git commit -am hello ", len("git commit -am hello "))
+	if find(s, "-a") != nil || find(s, "-m") != nil || find(s, "--message") != nil {
+		t.Fatalf("short cluster did not mark -a and -m used: %+v", s)
+	}
+
+	// Repeatable flags stay available after use (terraform -var is repeatable).
+	s = suggest(t, eng, "terraform plan -var x ", len("terraform plan -var x "))
+	if find(s, "-var") == nil {
+		t.Fatalf("repeatable -var should remain suggested: %+v", s)
+	}
+}

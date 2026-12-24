@@ -240,8 +240,12 @@ func (e *Engine) Suggest(ctx context.Context, line string, cursor int) ([]Sugges
 			break
 		}
 	}
+	priorTokens := make([]string, 0, len(prior))
+	for _, t := range prior[1:] {
+		priorTokens = append(priorTokens, t.text)
+	}
 	if strings.HasPrefix(prefix, "-") {
-		return flagSuggestions(entries, tool, curPath, prefix, cur), nil
+		return flagSuggestions(entries, tool, curPath, prefix, cur, priorTokens...), nil
 	}
 	children := childCommands(entries, tool, curPath, prefix, cur)
 	if prefix == "" && len(children) > 0 {
@@ -258,7 +262,7 @@ func (e *Engine) Suggest(ctx context.Context, line string, cursor int) ([]Sugges
 		}
 		return nil, nil
 	}
-	return capSuggestions(flagSuggestions(entries, tool, curPath, "", cur)), nil
+	return capSuggestions(flagSuggestions(entries, tool, curPath, "", cur, priorTokens...)), nil
 }
 
 func (e *Engine) suggestTools(ctx context.Context, prefix string, cur token) ([]Suggestion, error) {
@@ -423,11 +427,107 @@ func flagDisplay(f spellbook.Flag, long bool) string {
 	return tok
 }
 
-func flagSuggestions(entries []spellbook.Entry, tool *spellbook.ToolInfo, curPath []string, prefix string, cur token) []Suggestion {
+// flagTakesValue reports whether f consumes a following value token.
+func flagTakesValue(f spellbook.Flag) bool {
+	t := strings.ToLower(strings.TrimSpace(f.Type))
+	return t != "" && t != "bool" && t != "boolean"
+}
+
+// findLongFlag returns the index of the flag matching tok's long form
+// (--name, --name=value, or single-dash -name, -name=value), or -1.
+func findLongFlag(flags []spellbook.Flag, tok string) int {
+	for i, f := range flags {
+		long := longFlagToken(f)
+		if tok == long || strings.HasPrefix(tok, long+"=") {
+			return i
+		}
+	}
+	return -1
+}
+
+// findShortFlag returns the index of the flag with short letter ch, or -1.
+func findShortFlag(flags []spellbook.Flag, ch string) int {
+	for i, f := range flags {
+		if f.Short != "" && f.Short == ch && !f.SingleDash {
+			return i
+		}
+	}
+	return -1
+}
+
+// priorFlagUse inspects the tokens typed before the cursor and returns the
+// flags already used and whether the cursor sits on a token that is the value
+// of a preceding value-taking flag.
+func priorFlagUse(flags []spellbook.Flag, priorTokens []string) (used map[string]bool, inValue bool) {
+	used = make(map[string]bool)
+	for i := 0; i < len(priorTokens); i++ {
+		tok := priorTokens[i]
+		if tok == "--" {
+			break
+		}
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			continue
+		}
+		// Long form first: --name (normal) or -name (single-dash tools).
+		if idx := findLongFlag(flags, tok); idx >= 0 {
+			f := flags[idx]
+			used[f.Name] = true
+			if !flagTakesValue(f) || strings.Contains(tok, "=") {
+				continue
+			}
+			if i+1 >= len(priorTokens) {
+				inValue = true
+				break
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(tok, "--") {
+			continue
+		}
+		// Short flag or short cluster: -a, -am, -mvalue, -m=value.
+		body := tok[1:]
+		if eq := strings.IndexByte(body, '='); eq >= 0 {
+			body = body[:eq]
+		}
+		for j := 0; j < len(body); j++ {
+			ch := body[j : j+1]
+			idx := findShortFlag(flags, ch)
+			if idx < 0 {
+				break
+			}
+			f := flags[idx]
+			used[f.Name] = true
+			if flagTakesValue(f) {
+				if j+1 >= len(body) && !strings.Contains(tok, "=") {
+					if i+1 >= len(priorTokens) {
+						inValue = true
+					} else {
+						i++
+					}
+				}
+				break
+			}
+		}
+		if inValue {
+			break
+		}
+	}
+	return used, inValue
+}
+
+func flagSuggestions(entries []spellbook.Entry, tool *spellbook.ToolInfo, curPath []string, prefix string, cur token, priorTokens ...string) []Suggestion {
 	flags := contextFlags(entries, curPath)
+	used, inValue := priorFlagUse(flags, priorTokens)
+	if inValue {
+		return nil
+	}
 	lp := strings.ToLower(prefix)
 	var longOut, shortOut []Suggestion
 	for _, f := range flags {
+		if used[f.Name] && !f.Repeatable {
+			continue
+		}
 		long := longFlagToken(f)
 		if strings.HasPrefix(strings.ToLower(long), lp) {
 			desc := f.Description
