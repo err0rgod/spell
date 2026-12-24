@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"spell/internal/runner"
@@ -108,7 +109,7 @@ func (a *Agent) Propose(ctx context.Context, goal string) (Result, error) {
 		maxSteps = 8
 	}
 
-	hits, err := a.Search.Search(ctx, goal, search.Options{Limit: maxEntries})
+	hits, err := retrieveHits(ctx, a.Search, goal, maxEntries)
 	if err != nil {
 		return res, fmt.Errorf("cast: retrieve spellbook entries: %w", err)
 	}
@@ -196,6 +197,79 @@ func (a *Agent) Propose(ctx context.Context, goal string) (Result, error) {
 		})
 	}
 	return res, nil
+}
+
+// goalClauseSep splits compound goals on common conjunctions and separators
+// so each requested action can retrieve its own spellbook entries.
+var goalClauseSep = regexp.MustCompile(`(?i)\s+(?:and|then)\s+|;|,`)
+
+// splitGoalClauses breaks a goal into its action clauses, dropping empty and
+// duplicate clauses while preserving their order.
+func splitGoalClauses(goal string) []string {
+	parts := goalClauseSep.Split(goal, -1)
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		key := strings.ToLower(p)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, p)
+	}
+	return out
+}
+
+// retrieveHits searches the spellbook for every clause of a compound goal and
+// merges the results round-robin by rank. Interleaving clause results keeps
+// each clause's best entries near the front of the relevance-ordered context
+// so the context budget never pushes a later requested action out.
+func retrieveHits(ctx context.Context, eng *search.Engine, goal string, limit int) ([]search.Hit, error) {
+	clauses := splitGoalClauses(goal)
+	if len(clauses) <= 1 {
+		return eng.Search(ctx, goal, search.Options{Limit: limit})
+	}
+	perClause := make([][]search.Hit, 0, len(clauses))
+	for _, clause := range clauses {
+		hits, err := eng.Search(ctx, clause, search.Options{Limit: limit})
+		if err != nil {
+			return nil, err
+		}
+		if len(hits) > 0 {
+			perClause = append(perClause, hits)
+		}
+	}
+	if len(perClause) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, limit)
+	out := make([]search.Hit, 0, limit)
+	for round := 0; len(out) < limit; round++ {
+		progress := false
+		for _, hits := range perClause {
+			if round >= len(hits) {
+				continue
+			}
+			progress = true
+			h := hits[round]
+			if _, dup := seen[h.EntryID]; dup {
+				continue
+			}
+			seen[h.EntryID] = struct{}{}
+			out = append(out, h)
+			if len(out) >= limit {
+				break
+			}
+		}
+		if !progress {
+			break
+		}
+	}
+	return out, nil
 }
 
 // parseCastResponse extracts the JSON object from model content. It tolerates

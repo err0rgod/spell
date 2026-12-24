@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -84,5 +85,50 @@ func TestNewAgentDefaultBudget(t *testing.T) {
 	a := New(nil, nil)
 	if a.ContextBudget != 40000 {
 		t.Fatalf("ContextBudget = %d, want 40000", a.ContextBudget)
+	}
+}
+
+func TestSplitGoalClauses(t *testing.T) {
+	cases := []struct {
+		goal string
+		want []string
+	}{
+		{"amend the last commit", []string{"amend the last commit"}},
+		{"create a ec2 instance t3.medium and allocate a elastic ip to it", []string{"create a ec2 instance t3.medium", "allocate a elastic ip to it"}},
+		{"stop the service, deploy the app; verify health", []string{"stop the service", "deploy the app", "verify health"}},
+		{"deploy and deploy", []string{"deploy"}},
+		{"  and  ", nil},
+	}
+	for _, tc := range cases {
+		got := splitGoalClauses(tc.goal)
+		if len(got) != len(tc.want) {
+			t.Fatalf("splitGoalClauses(%q) = %v, want %v", tc.goal, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("splitGoalClauses(%q)[%d] = %q, want %q", tc.goal, i, got[i], tc.want[i])
+			}
+		}
+	}
+}
+
+func TestProposeCompoundGoalRetrievesEveryClause(t *testing.T) {
+	llm := newFakeLLM(t, `{"steps":[],"note":"nothing"}`)
+	ag := newTestAgent(t, llm)
+	res, err := ag.Propose(context.Background(), "amend the last commit and list s3 buckets")
+	if err != nil {
+		t.Fatalf("Propose: %v", err)
+	}
+	if llm.calls.Load() != 1 {
+		t.Fatalf("expected one provider call, got %d", llm.calls.Load())
+	}
+	if res.Retrieved < 2 {
+		t.Fatalf("retrieved = %d, want entries from both clauses", res.Retrieved)
+	}
+	user := llm.last.Messages[1].Content
+	for _, want := range []string{"[git:commit]", "[awscli:s3api:list-buckets]"} {
+		if !strings.Contains(user, want) {
+			t.Fatalf("compound goal prompt missing %q:\n%s", want, user)
+		}
 	}
 }
