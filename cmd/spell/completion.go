@@ -114,6 +114,12 @@ _spell() {
     fi
     return 0
 }
+# Initialize completion if the user has not already run compinit (for
+# example a fresh macOS account with only this file in ~/.zshrc).
+if (( ! $+functions[compdef] )); then
+    autoload -Uz compinit
+    compinit -u 2>/dev/null || true
+fi
 # Enable zsh's navigable completion menu (Tab and arrow keys select candidates)
 # and load the complist module it needs.
 zmodload -i zsh/complist 2>/dev/null || true
