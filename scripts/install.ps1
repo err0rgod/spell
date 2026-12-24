@@ -392,14 +392,42 @@ if ([string]::IsNullOrWhiteSpace($Dir)) {
 $Dir = Resolve-FullDirectory $Dir
 
 if (-not $Version -or $Version -eq '') {
-    # Follow the latest release redirect to find its tag.
-    $resp = Invoke-WebRequest -Uri "https://github.com/$repo/releases/latest" -MaximumRedirection 0 -UseBasicParsing -ErrorAction SilentlyContinue
-    $location = $resp.Headers['Location']
-    if (-not $location) {
-        $resp = Invoke-WebRequest -Uri "https://github.com/$repo/releases/latest" -UseBasicParsing
-        $location = $resp.BaseResponse.ResponseUri.AbsoluteUri
+    # Follow the latest release page to find its tag. Windows PowerShell
+    # exposes the final URI as BaseResponse.ResponseUri while PowerShell 7
+    # exposes it as BaseResponse.RequestMessage.RequestUri. Fall back to the
+    # GitHub API when neither is available.
+    $location = ''
+    try {
+        $resp = Invoke-WebRequest -Uri "https://github.com/$repo/releases/latest" -UseBasicParsing -ErrorAction Stop
+        try {
+            $location = [string]$resp.BaseResponse.ResponseUri.AbsoluteUri
+        } catch {
+            $location = ''
+        }
+        if ([string]::IsNullOrWhiteSpace($location)) {
+            try {
+                $location = [string]$resp.BaseResponse.RequestMessage.RequestUri.AbsoluteUri
+            } catch {
+                $location = ''
+            }
+        }
+    } catch {
+        $location = ''
     }
-    $Version = ($location -split '/tag/')[-1]
+    if ([string]::IsNullOrWhiteSpace($location)) {
+        try {
+            $apiResp = Invoke-WebRequest -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing -Headers @{ 'User-Agent' = 'spell-installer' } -ErrorAction Stop
+            $apiTag = [string](($apiResp.Content | ConvertFrom-Json).tag_name)
+            if (-not [string]::IsNullOrWhiteSpace($apiTag)) {
+                $location = '/tag/' + $apiTag
+            }
+        } catch {
+            $location = ''
+        }
+    }
+    if ($location -match '/tag/([^/?#]+)') {
+        $Version = $Matches[1]
+    }
 }
 if (-not $Version -or $Version -eq 'latest') {
     throw 'could not resolve the latest release tag; pass -Version vX.Y.Z'
