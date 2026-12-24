@@ -77,6 +77,7 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 	t.Setenv("SPELL_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
 	t.Setenv("SPELL_LLM_BASE_URL", "https://example.test/v1/")
 	t.Setenv("SPELL_LLM_MODEL", "test-model")
+	t.Setenv("SPELL_LLM_FALLBACK_MODEL", " fallback-model ")
 	t.Setenv("SPELL_LLM_API_KEY", "sk-test")
 	t.Setenv("SPELL_LLM_TIMEOUT_SECONDS", "5")
 
@@ -87,7 +88,7 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 	if p.BaseURL != "https://example.test/v1" {
 		t.Fatalf("base url not normalized: %q", p.BaseURL)
 	}
-	if p.Model != "test-model" || p.APIKey != "sk-test" || p.TimeoutSec != 5 {
+	if p.Model != "test-model" || p.FallbackModel != "fallback-model" || p.APIKey != "sk-test" || p.TimeoutSec != 5 {
 		t.Fatalf("unexpected provider: %+v", p)
 	}
 	if err := p.Validate("x"); err != nil {
@@ -106,6 +107,7 @@ func TestLoadFromFile(t *testing.T) {
 	    "name": "custom",
 	    "base_url": "https://relay.test/v1",
 	    "model": "custom-model",
+	    "fallback_model": "fallback-model",
 	    "api_key_env": "MY_KEY",
 	    "timeout_seconds": 12,
 	    "max_tokens": 100
@@ -131,6 +133,9 @@ func TestLoadFromFile(t *testing.T) {
 	}
 	if p.Name != "custom" || p.BaseURL != "https://relay.test/v1" || p.Model != "custom-model" {
 		t.Fatalf("file values not applied: %+v", p)
+	}
+	if p.FallbackModel != "fallback-model" {
+		t.Fatalf("fallback model not loaded: %+v", p)
 	}
 	if p.APIKey != "env-key" || p.TimeoutSec != 12 || p.MaxTokens != 100 {
 		t.Fatalf("unexpected provider: %+v", p)
@@ -158,7 +163,7 @@ func TestInvalidTimeoutEnv(t *testing.T) {
 
 func clearCastEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"SPELL_CAST_MODE", "SPELL_CAST_SERVER_URL", "SPELL_CAST_TOKEN", "SPELL_LLM_API_KEY", "SPELL_LLM_BASE_URL", "SPELL_LLM_MODEL", "SPELL_LLM_TIMEOUT_SECONDS", "TOKENHARBOR_API_KEY"} {
+	for _, key := range []string{"SPELL_CAST_MODE", "SPELL_CAST_SERVER_URL", "SPELL_CAST_TOKEN", "SPELL_LLM_API_KEY", "SPELL_LLM_BASE_URL", "SPELL_LLM_MODEL", "SPELL_LLM_FALLBACK_MODEL", "SPELL_LLM_TIMEOUT_SECONDS", "TOKENHARBOR_API_KEY"} {
 		t.Setenv(key, "")
 		os.Unsetenv(key)
 	}

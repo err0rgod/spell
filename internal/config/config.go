@@ -44,24 +44,26 @@ const (
 //   - Mode selects the backend: "direct" or "server". When empty, direct mode
 //     is assumed for programmatically constructed Providers; Load defaults to
 //     server mode unless a direct API key is configured.
-//   - BaseURL, Model, APIKey, APIKeyEnv, TimeoutSec, MaxTokens, Temperature
-//     configure direct mode.
+//   - BaseURL, Model, FallbackModel, APIKey, APIKeyEnv, TimeoutSec,
+//     MaxTokens, Temperature configure direct mode. FallbackModel is tried
+//     once on retryable provider failures when it differs from Model.
 //   - ServerURL is the http(s) base URL of the cast server in server mode.
 //     Load defaults it to DefaultServerURL.
 //   - ServerToken is an optional spellweb bearer token used for per-token
 //     quotas in server mode.
 type Provider struct {
-	Name        string  `json:"name,omitempty"`
-	Mode        string  `json:"mode,omitempty"`
-	BaseURL     string  `json:"base_url,omitempty"`
-	Model       string  `json:"model,omitempty"`
-	APIKey      string  `json:"api_key,omitempty"`
-	APIKeyEnv   string  `json:"api_key_env,omitempty"`
-	TimeoutSec  int     `json:"timeout_seconds,omitempty"`
-	MaxTokens   int     `json:"max_tokens,omitempty"`
-	Temperature float64 `json:"temperature,omitempty"`
-	ServerURL   string  `json:"server_url,omitempty"`
-	ServerToken string  `json:"server_token,omitempty"`
+	Name          string  `json:"name,omitempty"`
+	Mode          string  `json:"mode,omitempty"`
+	BaseURL       string  `json:"base_url,omitempty"`
+	Model         string  `json:"model,omitempty"`
+	FallbackModel string  `json:"fallback_model,omitempty"`
+	APIKey        string  `json:"api_key,omitempty"`
+	APIKeyEnv     string  `json:"api_key_env,omitempty"`
+	TimeoutSec    int     `json:"timeout_seconds,omitempty"`
+	MaxTokens     int     `json:"max_tokens,omitempty"`
+	Temperature   float64 `json:"temperature,omitempty"`
+	ServerURL     string  `json:"server_url,omitempty"`
+	ServerToken   string  `json:"server_token,omitempty"`
 }
 
 // Config is the full user configuration file shape.
@@ -105,8 +107,9 @@ func ConfigPath() (string, error) {
 // Load resolves provider settings. Missing config files are fine. Environment
 // variables override file values:
 //
-//	SPELL_LLM_BASE_URL, SPELL_LLM_MODEL, SPELL_LLM_API_KEY, SPELL_LLM_TIMEOUT_SECONDS,
-//	SPELL_CAST_MODE, SPELL_CAST_SERVER_URL, SPELL_CAST_TOKEN
+//	SPELL_LLM_BASE_URL, SPELL_LLM_MODEL, SPELL_LLM_FALLBACK_MODEL,
+//	SPELL_LLM_API_KEY, SPELL_LLM_TIMEOUT_SECONDS, SPELL_CAST_MODE,
+//	SPELL_CAST_SERVER_URL, SPELL_CAST_TOKEN
 //
 // When no cast mode is configured explicitly, Load selects direct mode if a
 // provider API key is available and server mode otherwise. Server mode
@@ -148,6 +151,9 @@ func Load() (Provider, string, error) {
 		if file.Model != "" {
 			p.Model = file.Model
 		}
+		if file.FallbackModel != "" {
+			p.FallbackModel = file.FallbackModel
+		}
 		if file.APIKey != "" {
 			p.APIKey = file.APIKey
 		}
@@ -176,6 +182,9 @@ func Load() (Provider, string, error) {
 	if v := strings.TrimSpace(os.Getenv("SPELL_LLM_MODEL")); v != "" {
 		p.Model = v
 	}
+	if v := strings.TrimSpace(os.Getenv("SPELL_LLM_FALLBACK_MODEL")); v != "" {
+		p.FallbackModel = v
+	}
 	if v := strings.TrimSpace(os.Getenv("SPELL_LLM_TIMEOUT_SECONDS")); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {
@@ -203,6 +212,7 @@ func Load() (Provider, string, error) {
 	p.BaseURL = strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
 	p.ServerURL = strings.TrimRight(strings.TrimSpace(p.ServerURL), "/")
 	p.Model = strings.TrimSpace(p.Model)
+	p.FallbackModel = strings.TrimSpace(p.FallbackModel)
 	p.ServerToken = strings.TrimSpace(p.ServerToken)
 	return p, path, nil
 }
