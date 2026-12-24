@@ -85,8 +85,8 @@ fi
 const zshCompletionScript = `#compdef spell
 # zsh completion for spell
 _spell() {
-    local line rest out
-    local -a candidates
+    local line rest out head candidate
+    local -a candidates displays
     if (( CURRENT > 1 )); then
         line="${(j: :)words[1,CURRENT-1]} $PREFIX"
     else
@@ -108,9 +108,16 @@ _spell() {
     if [[ -z "$out" ]]; then
         return 0
     fi
-    candidates=(${(f)out})
+    # Show each candidate as the full command line it would produce, one per
+    # line (compadd -l), matching the PSReadLine list view.
+    head="${line[1,$(( ${#line} - ${#PREFIX} ))]}"
+    while IFS= read -r candidate; do
+        [[ -n "$candidate" ]] || continue
+        candidates+=("$candidate")
+        displays+=("$head$candidate")
+    done <<< "$out"
     if (( ${#candidates} )); then
-        compadd -Q -- "${candidates[@]}"
+        compadd -Q -l -d displays -- "${candidates[@]}"
     fi
     return 0
 }
@@ -124,6 +131,9 @@ fi
 # and load the complist module it needs.
 zmodload -i zsh/complist 2>/dev/null || true
 zstyle ':completion:*' menu yes select
+# Hide zsh-autocomplete's common-substring helper line so only full command
+# lines remain in the live list.
+zstyle ':completion:*:unambiguous' format '' 2>/dev/null || true
 if (( $+functions[compdef] )); then
     compdef _spell spell
 fi

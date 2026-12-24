@@ -69,6 +69,8 @@ func TestCompletionScripts(t *testing.T) {
 				"compadd",
 				"zmodload -i zsh/complist",
 				"zstyle ':completion:*' menu yes select",
+				"zstyle ':completion:*:unambiguous' format ''",
+				"compadd -Q -l -d displays --",
 				"compinit -u",
 				"command spell complete --line",
 				"--plain",
