@@ -385,6 +385,7 @@ Provider configuration (defaults point at an OpenAI-compatible endpoint):
 | mode | `server` unless a direct API key is set | `SPELL_CAST_MODE` or `provider.mode` (`direct` or `server`) |
 | base URL | `https://tokenharbor.ai/v1` | `SPELL_LLM_BASE_URL` or `provider.base_url` |
 | model | `deepseek-v4.1-flash:free` | `SPELL_LLM_MODEL` or `provider.model` |
+| fallback model | none | `SPELL_LLM_FALLBACK_MODEL` or `provider.fallback_model` (direct mode; tried once when the primary fails with a retryable provider error) |
 | API key | none | `TOKENHARBOR_API_KEY`, `SPELL_LLM_API_KEY`, or `provider.api_key` |
 | timeout | 60s | `SPELL_LLM_TIMEOUT_SECONDS` or `provider.timeout_seconds` |
 | cast server URL | `https://spell.nirbhay.me` | `SPELL_CAST_SERVER_URL` or `provider.server_url` (server mode) |
@@ -426,6 +427,15 @@ export SPELL_CAST_MODE=direct
 export TOKENHARBOR_API_KEY=...
 spell cast "undo last commit"
 ```
+
+In direct mode, setting `SPELL_LLM_FALLBACK_MODEL` (or
+`provider.fallback_model`) retries once with that model when the primary fails
+with a retryable provider error: HTTP 429, other non-2xx statuses except 401
+and 403, timeouts, transport or read errors, oversized or invalid responses,
+no choices, or empty content. Credential rejections are never retried, and a
+fallback equal to the primary model is skipped. The reported `model` is the
+model that actually answered. Hosted cast applies the same fallback on the
+server side.
 
 ## Spellbook generation
 
