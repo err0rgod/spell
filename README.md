@@ -71,10 +71,11 @@ typed prefix highlighted cyan. `install.sh` sets this up automatically when
 
 A short polished recording of `spell cast` with mechanical-key typing sound:
 
-[![Play the spell cast terminal demo video with typing sound](docs/assets/demo-cast-poster.png)](docs/assets/demo-cast.mp4)
+[![Play the spell cast terminal demo video with typing sound](docs/assets/demo-cast-poster.png)](https://spell.nirbhay.me/demo-cast.mp4)
 
-[Watch or download the 12-second MP4 demo](docs/assets/demo-cast.mp4). It is
-1280x720 H.264 with AAC audio and plays in any browser or video player.
+[Watch the 12-second MP4 demo with sound](https://spell.nirbhay.me/demo-cast.mp4).
+It is 1280x720 H.264 with AAC audio and plays inline in a browser. The file is
+also committed at [docs/assets/demo-cast.mp4](docs/assets/demo-cast.mp4).
 
 ## Try it
 
