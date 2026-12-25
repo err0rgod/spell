@@ -72,7 +72,7 @@ engine can merge candidates across packs.
 - `InstalledPacks`/`InstalledPaths` read metadata (`<tool>.json`) and database
   files from `os.UserConfigDir()/spell/packs` (overridden by `SPELL_PACKS_DIR`).
 - `OpenSource` loads `packs.json` and fetches pack files from the default
-  release URL (`https://github.com/err0rgod/spell/releases/latest/download`),
+  release URL (`https://github.com/spell-cli/spell/releases/latest/download`),
   `SPELL_PACKS_URL`, or a local source directory.
 - `InstallPack` verifies the compressed pack's SHA-256 and declared size,
   extracts it, opens it to check the schema version, and confirms it contains

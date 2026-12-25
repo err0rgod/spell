@@ -25,7 +25,7 @@ import (
 // DefaultPacksURL is the base URL for release-published tool packs and the
 // pack manifest. It can be overridden with SPELL_PACKS_URL or the --source
 // flag on "spell add".
-const DefaultPacksURL = "https://github.com/err0rgod/spell/releases/latest/download"
+const DefaultPacksURL = "https://github.com/spell-cli/spell/releases/latest/download"
 
 // Size limits for untrusted pack input. Compressed packs are capped before
 // allocation and decompressed databases are capped while streaming, so a

@@ -2,7 +2,7 @@
 # Install the spell CLI on Linux or macOS.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.sh | sh
 #   ./install.sh [--version v1.0.0] [--dir /usr/local/bin]
 #
 # Environment:
@@ -32,7 +32,7 @@
 # completion to the pwsh current user profile.
 set -eu
 
-REPO="err0rgod/spell"
+REPO="spell-cli/spell"
 VERSION="${SPELL_VERSION:-}"
 INSTALL_DIR="${SPELL_INSTALL_DIR:-}"
 NO_MODIFY_PATH="${SPELL_NO_MODIFY_PATH:-}"
