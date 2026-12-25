@@ -81,7 +81,7 @@ jobs:
           merge-multiple: true
       - name: Verify packs are current
         run: go run ./tools/spellgen -check
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
       - name: Build SpellPredictor module
