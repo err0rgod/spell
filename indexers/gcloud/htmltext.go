@@ -314,19 +314,6 @@ func preLines(n *domNode) []string {
 	return out
 }
 
-// findPre returns the first pre element under n, or nil.
-func findPre(n *domNode) *domNode {
-	if n.tag == "pre" {
-		return n
-	}
-	for _, c := range n.children {
-		if p := findPre(c); p != nil {
-			return p
-		}
-	}
-	return nil
-}
-
 // collapseSpace trims and collapses all whitespace runs to single spaces.
 func collapseSpace(s string) string {
 	return strings.Join(strings.Fields(s), " ")

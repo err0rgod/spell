@@ -169,11 +169,11 @@ func (a *Adapter) Refresh(ctx context.Context, fixtureDir string, logf func(form
 			if len(path) >= maxPathLen {
 				continue
 			}
-			for _, child := range parseDoc(text).commands {
-				if child.name == skipCommands {
+			for _, child := range parseDoc(text).Commands {
+				if child.Name == skipCommands {
 					continue
 				}
-				childPath := append(append([]string{}, path...), child.name)
+				childPath := append(append([]string{}, path...), child.Name)
 				key := strings.Join(childPath, " ")
 				if _, seen := help[key]; !seen {
 					next = append(next, childPath)

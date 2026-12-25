@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"spell/internal/helpadapter"
 	"spell/internal/spellbook"
 )
 
@@ -365,7 +366,7 @@ func stripBrackets(s string) string {
 // collectListings records the descriptions a parent help text documents for
 // its subcommands. The map is keyed by the child's full space-joined path.
 func collectListings(key, text string, listings map[string]string) {
-	p := parseHelp(sanitizeHelp(text))
+	p := parseHelp(helpadapter.SanitizeHelp(text))
 	for _, sc := range p.subcommands {
 		child := sc.name
 		if key != "" {

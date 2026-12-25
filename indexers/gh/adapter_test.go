@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"spell/internal/helptext"
 	"spell/internal/spellbook"
 )
 
@@ -195,7 +196,7 @@ func TestSanitizeHelpPreservesASCIISymbols(t *testing.T) {
 	in := "  $ gh api --method=POST <repo>`x`|y~^+\n" +
 		"dash \u2014 ellipsis \u2026 emoji \U0001F600 tab\tsep\n" +
 		"\x1b[31mcolor\x1b[0m\n\n\n\n  more "
-	out := sanitizeHelp(in)
+	out := helptext.SanitizePreserveSymbols(in)
 	for _, want := range []string{"$", "=", "<", ">", "`", "|", "~", "^", "+"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("sanitizeHelp dropped ASCII symbol %q from %q", want, out)
@@ -213,7 +214,7 @@ func TestSanitizeHelpPreservesASCIISymbols(t *testing.T) {
 	if strings.Contains(out, "\t") {
 		t.Fatalf("sanitizeHelp kept tabs: %q", out)
 	}
-	if again := sanitizeHelp(out); again != out {
+	if again := helptext.SanitizePreserveSymbols(out); again != out {
 		t.Fatalf("sanitizeHelp is not idempotent: %q vs %q", out, again)
 	}
 }

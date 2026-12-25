@@ -106,7 +106,7 @@ func (a *Adapter) Index(ctx context.Context, fixtureDir string) (spellbook.Resul
 			// The root entry carries the full global flag reference parsed
 			// from the "rclone help flags" capture.
 			if blob, ok := help[keyFlags]; ok && strings.TrimSpace(blob) != "" {
-				d.flags = append(d.flags, parseGlobalFlagGroups(blob)...)
+				d.Flags = append(d.Flags, parseGlobalFlagGroups(blob)...)
 			}
 		}
 		entries = append(entries, buildEntry(parsePath(key), d))
@@ -181,11 +181,11 @@ func (a *Adapter) Refresh(ctx context.Context, fixtureDir string, logf func(form
 	}
 
 	var paths [][]string
-	for _, c := range parseDoc(rootText).commands {
-		if c.name == skipCommands {
+	for _, c := range parseDoc(rootText).Commands {
+		if c.Name == skipCommands {
 			continue
 		}
-		paths = append(paths, []string{c.name})
+		paths = append(paths, []string{c.Name})
 	}
 	sortPaths(paths)
 

@@ -53,21 +53,3 @@ func Truncate(s string, max int) string {
 	}
 	return strings.TrimRight(s[:cut], " ,.;:") + "..."
 }
-
-// FirstSentence returns the first sentence of s, normalized to a single line.
-// It is used to derive short summaries from longer documentation text.
-func FirstSentence(s string) string {
-	s = NormalizeSpace(s)
-	if s == "" {
-		return ""
-	}
-	for i, r := range s {
-		if r == '.' || r == '!' || r == '?' {
-			rest := s[i+1:]
-			if rest == "" || rest[0] == ' ' {
-				return strings.TrimSpace(s[:i+1])
-			}
-		}
-	}
-	return s
-}

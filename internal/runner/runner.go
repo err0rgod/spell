@@ -13,8 +13,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-
-	"spell/internal/spellbook"
 )
 
 // Command is one proposed command step.
@@ -331,24 +329,4 @@ func quoteArg(a string) string {
 	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
 	escaped = strings.ReplaceAll(escaped, "\n", `\n`)
 	return `"` + escaped + `"`
-}
-
-// CommandFromEntry builds a Command for a spellbook entry using the given
-// extra arguments (flags and operands) appended to the canonical command path.
-func CommandFromEntry(toolName string, e *spellbook.Entry, extra []string, explanation string) Command {
-	argv := make([]string, 0, 1+len(e.Path)+len(extra))
-	argv = append(argv, toolName)
-	argv = append(argv, e.Path...)
-	argv = append(argv, extra...)
-	if explanation == "" {
-		explanation = e.Summary
-	}
-	return Command{
-		Argv:        argv,
-		Explanation: explanation,
-		Destructive: IsDestructive(argv, e.RiskHints),
-		RiskHints:   e.RiskHints,
-		Tool:        e.Tool,
-		EntryID:     e.ID,
-	}
 }

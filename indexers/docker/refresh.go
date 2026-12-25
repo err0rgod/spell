@@ -2,17 +2,15 @@ package docker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"spell/internal/helpadapter"
 	"spell/internal/helptext"
 )
 
@@ -32,7 +30,7 @@ func (a *Adapter) Refresh(ctx context.Context, fixtureDir string, logf func(stri
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	bin, err := resolveBinary(envBinary, toolName)
+	bin, err := helpadapter.ResolveBinary(envBinary, toolName)
 	if err != nil {
 		return fmt.Errorf("resolve docker binary: %w", err)
 	}
@@ -53,26 +51,11 @@ func (a *Adapter) Refresh(ctx context.Context, fixtureDir string, logf func(stri
 		SourceRef:      sourceRef,
 		AdapterVersion: adapterVersion,
 	}
-	if err := writeFixtures(fixtureDir, meta, texts); err != nil {
+	if err := helpadapter.WriteFixtures(fixtureDir, meta, texts); err != nil {
 		return fmt.Errorf("write docker fixtures: %w", err)
 	}
 	logf("docker: wrote %d help texts (version %s)", len(texts), version)
 	return nil
-}
-
-// resolveBinary returns the binary path from the environment override or PATH.
-func resolveBinary(envKey, name string) (string, error) {
-	if override := strings.TrimSpace(os.Getenv(envKey)); override != "" {
-		if _, err := exec.LookPath(override); err != nil {
-			return "", fmt.Errorf("%s=%q is not executable: %w", envKey, override, err)
-		}
-		return override, nil
-	}
-	path, err := exec.LookPath(name)
-	if err != nil {
-		return "", fmt.Errorf("find %q on PATH: %w", name, err)
-	}
-	return path, nil
 }
 
 // runCapture executes argv with stdin closed and returns the raw combined
@@ -105,21 +88,15 @@ func runCapture(ctx context.Context, argv []string, env []string, timeout time.D
 
 // captureVersion runs the version command and extracts the version number.
 func captureVersion(ctx context.Context, bin string) (string, error) {
-	raw, ok, err := runCapture(ctx, []string{bin, "--version"}, refreshEnv(), refreshTimeout)
+	raw, ok, err := runCapture(ctx, []string{bin, "--version"}, helpadapter.CaptureEnv(), refreshTimeout)
 	if err != nil || !ok {
 		return "", err
 	}
-	version := strings.Trim(helptext.VersionFromText(sanitizeHelp(raw)), ",;")
+	version := strings.Trim(helptext.VersionFromText(helptext.SanitizePreserveSymbols(raw)), ",;")
 	if version == "" {
 		return "", fmt.Errorf("no version number found in %q output", bin+" --version")
 	}
 	return version, nil
-}
-
-// refreshEnv inherits the process environment and overrides the terminal
-// related variables so captured help is color free and deterministic.
-func refreshEnv() []string {
-	return append(os.Environ(), helptext.DefaultEnv()...)
 }
 
 // captureNode runs "<bin> <path...> --help" and returns the sanitized text.
@@ -129,11 +106,11 @@ func captureNode(ctx context.Context, bin string, path []string) (string, bool) 
 	argv = append(argv, bin)
 	argv = append(argv, path...)
 	argv = append(argv, "--help")
-	raw, ok, err := runCapture(ctx, argv, refreshEnv(), refreshTimeout)
+	raw, ok, err := runCapture(ctx, argv, helpadapter.CaptureEnv(), refreshTimeout)
 	if err != nil || !ok {
 		return "", false
 	}
-	out := helptext.StripAgentBlocks(sanitizeHelp(raw))
+	out := helptext.StripAgentBlocks(helptext.SanitizePreserveSymbols(raw))
 	if strings.TrimSpace(out) == "" {
 		return "", false
 	}
@@ -300,34 +277,4 @@ func captureLevel(ctx context.Context, bin string, paths [][]string) []captureRe
 	close(jobs)
 	wg.Wait()
 	return results
-}
-
-// writeFixtures writes meta.json and help.json atomically. encoding/json
-// sorts map keys, so the help text document is deterministic.
-func writeFixtures(fixtureDir string, meta metaFile, texts map[string]string) error {
-	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
-		return err
-	}
-	metaBytes, err := json.MarshalIndent(meta, "", "  ")
-	if err != nil {
-		return err
-	}
-	helpBytes, err := json.MarshalIndent(texts, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := writeFileAtomic(filepath.Join(fixtureDir, "meta.json"), metaBytes); err != nil {
-		return err
-	}
-	return writeFileAtomic(filepath.Join(fixtureDir, "help.json"), helpBytes)
-}
-
-// writeFileAtomic writes data through a temporary file and a rename so a
-// crash never leaves a truncated fixture behind.
-func writeFileAtomic(target string, data []byte) error {
-	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, target)
 }

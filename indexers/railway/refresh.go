@@ -2,7 +2,6 @@ package railway
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"spell/internal/helpadapter"
 	"spell/internal/helptext"
 )
 
@@ -37,7 +37,7 @@ func (a *Adapter) Refresh(ctx context.Context, fixtureDir string, logf func(form
 	if err != nil {
 		return err
 	}
-	versionOut, _, err := helptext.RunCommand(ctx, append(argv0[:len(argv0):len(argv0)], "--version"), captureEnv(), captureTimeout)
+	versionOut, _, err := helptext.RunCommand(ctx, append(argv0[:len(argv0):len(argv0)], "--version"), helpadapter.CaptureEnv(), captureTimeout)
 	if err != nil {
 		return fmt.Errorf("run railway --version: %w", err)
 	}
@@ -52,10 +52,17 @@ func (a *Adapter) Refresh(ctx context.Context, fixtureDir string, logf func(form
 	}
 	logf("[railway] captured %d commands for version %s", len(commands), version)
 
-	if err := writeMeta(fixtureDir, version); err != nil {
+	meta := helpadapter.Meta{
+		Tool:       "railway",
+		Name:       "railway",
+		Version:    version,
+		SourceKind: "help",
+		SourceRef:  fmt.Sprintf("railway@%s help output", version),
+	}
+	if err := helpadapter.WriteMeta(fixtureDir, meta); err != nil {
 		return err
 	}
-	return writeHelp(fixtureDir, commands)
+	return helpadapter.WriteHelp(fixtureDir, commands)
 }
 
 // resolveBinary returns the argv prefix for invoking the Railway CLI.
@@ -80,19 +87,13 @@ func argvForPath(path string) ([]string, error) {
 	return []string{path}, nil
 }
 
-// captureEnv returns the current process environment plus the terminal
-// neutral variables so captured help output is color and banner free.
-func captureEnv() []string {
-	return append(os.Environ(), helptext.DefaultEnv()...)
-}
-
 // runHelp runs "<binary> [path...] --help" and returns sanitized output.
 func runHelp(ctx context.Context, argv0, path []string) (string, error) {
 	args := make([]string, 0, len(argv0)+len(path)+1)
 	args = append(args, argv0...)
 	args = append(args, path...)
 	args = append(args, "--help")
-	text, code, err := helptext.RunCommand(ctx, args, captureEnv(), captureTimeout)
+	text, code, err := helptext.RunCommand(ctx, args, helpadapter.CaptureEnv(), captureTimeout)
 	if err != nil {
 		return "", err
 	}
@@ -104,7 +105,7 @@ func runHelp(ctx context.Context, argv0, path []string) (string, error) {
 
 // discoverSubcommands extracts child command names from a parsed help text.
 func discoverSubcommands(text string) []string {
-	p := parseHelp(sanitizeHelp(text))
+	p := parseHelp(helpadapter.SanitizeHelp(text))
 	names := make([]string, 0, len(p.subcommands))
 	for _, sc := range p.subcommands {
 		if sc.name == "help" || sc.name == "completion" {
@@ -179,71 +180,4 @@ func captureHelpTree(ctx context.Context, argv0 []string, logf func(string, ...a
 		level = next
 	}
 	return commands, nil
-}
-
-// writeMeta writes meta.json atomically, preserving committed aliases and the
-// source reference when the version is unchanged.
-func writeMeta(fixtureDir, version string) error {
-	meta := fixtureMeta{
-		Tool:       "railway",
-		Name:       "railway",
-		Version:    version,
-		SourceKind: "help",
-		SourceRef:  fmt.Sprintf("railway@%s help output", version),
-	}
-	if old, err := loadMeta(fixtureDir); err == nil {
-		meta.Aliases = old.Aliases
-		if old.SourceRef != "" && old.Version == version {
-			meta.SourceRef = old.SourceRef
-		}
-	}
-	data, err := json.MarshalIndent(meta, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	return writeFileAtomic(filepath.Join(fixtureDir, "meta.json"), data)
-}
-
-// writeHelp writes help.json atomically. Keys are sorted by encoding/json and
-// extraction artifacts are dropped defensively.
-func writeHelp(fixtureDir string, commands map[string]string) error {
-	help := make(map[string]string, len(commands))
-	for key, text := range commands {
-		if key != "" && isArtifactPath(key) {
-			continue
-		}
-		help[key] = sanitizeHelp(text)
-	}
-	data, err := json.MarshalIndent(help, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	return writeFileAtomic(filepath.Join(fixtureDir, "help.json"), data)
-}
-
-// writeFileAtomic writes data to path through a temp file and rename so a
-// crash never leaves a partial fixture behind.
-func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*")
-	if err != nil {
-		return fmt.Errorf("create temp file for %s: %w", path, err)
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return fmt.Errorf("write %s: %w", path, err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return fmt.Errorf("close %s: %w", path, err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		os.Remove(tmpName)
-		return fmt.Errorf("install %s: %w", path, err)
-	}
-	return nil
 }

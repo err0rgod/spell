@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"spell/internal/cobrahelp"
 	"spell/internal/helptext"
 	"spell/internal/spellbook"
 )
@@ -199,12 +200,12 @@ func (a *Adapter) Refresh(ctx context.Context, fixtureDir string, logf func(form
 func stripeCandidates(ctx context.Context, bin, rootText string, logf func(format string, args ...any)) ([][]string, error) {
 	captured := map[string]bool{"": true}
 	var candidates [][]string
-	for _, c := range parseDoc(rootText).commands {
-		if c.name == skipCommands || captured[c.name] {
+	for _, c := range parseDoc(rootText).Commands {
+		if c.Name == skipCommands || captured[c.Name] {
 			continue
 		}
-		captured[c.name] = true
-		candidates = append(candidates, []string{c.name})
+		captured[c.Name] = true
+		candidates = append(candidates, []string{c.Name})
 	}
 
 	logf("stripe: reading command map")
@@ -251,7 +252,7 @@ func parseCommandMap(text string) ([]string, [][]string) {
 		tokens := fields[1:]
 		valid := true
 		for _, t := range tokens {
-			if !commandNameRe.MatchString(t) {
+			if !cobrahelp.ValidCommandName(t) {
 				valid = false
 				break
 			}
