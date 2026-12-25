@@ -56,21 +56,22 @@ every installed tool, including deep Cloudflare command trees.
   <img src="docs/assets/demo-search.gif" width="760" alt="Terminal demo: spell purge cloudflare cache lists ranked Cloudflare cache purge, purge-environment, and invalidate commands">
 </p>
 
-PowerShell 7 predictive IntelliSense completes complex AWS CLI flags live:
-`spell aws ec2 run-instances --inst` suggests `--instance-type` and related
-options.
+PowerShell 7 predictive IntelliSense completes complex GitHub CLI commands
+live: typing `spell gh pr cr` suggests `spell gh pr create`, Tab accepts it,
+then typing `--draft` and Esc leaves the complete `spell gh pr create --draft`
+command ready to run.
 
 <p align="center">
-  <img src="docs/assets/demo-completion.gif" width="760" alt="PowerShell demo: typing spell aws ec2 run-instances --inst suggests AWS instance flags live">
+  <img src="docs/assets/demo-completion.gif" width="760" alt="PowerShell demo: typing spell gh pr cr suggests spell gh pr create, Tab accepts it, and the line completes to spell gh pr create --draft">
 </p>
 
 Zsh with zsh-autocomplete shows live full command lines as you type. Here
-`spell terraform p` suggests `spell terraform plan` and
-`spell terraform providers`, with the completed prefix highlighted cyan.
-`install.sh` sets this up automatically when `git` is available.
+`spell terraform pl` suggests `spell terraform plan`; pressing Tab inserts the
+complete command. `install.sh` sets this up automatically when `git` is
+available.
 
 <p align="center">
-  <img src="docs/assets/demo-zsh.gif" width="760" alt="Zsh demo: typing spell terraform p shows live suggestions spell terraform plan and spell terraform providers">
+  <img src="docs/assets/demo-zsh.gif" width="760" alt="Zsh demo: typing spell terraform pl suggests spell terraform plan and Tab completes the command line">
 </p>
 
 ### Video with typing sound
