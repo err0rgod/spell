@@ -2,7 +2,7 @@
 
 This is the detailed reference manual for Spell: full CLI behavior, JSON output shapes, shell completion internals, tool packs and signing, cast policy, server-hosted cast, spellbook generation, indexed tool coverage, and repository layout.
 
-For the landing page, demo recordings, and quick install, see the [README](../README.md).
+For the landing page, demo video, and quick install, see the [README](../README.md).
 
 Spell is a command companion for terminal tools. Programmatically generated
 per-tool SQLite spellbook packs power deterministic offline search,

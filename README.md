@@ -38,53 +38,26 @@ terminal, then run `spell --version`.
 
 ## Demo
 
-Real recordings across Cloudflare, GitHub CLI, AWS CLI, Terraform, PowerShell,
-and zsh.
+One silent terminal workflow video covers the full loop: offline search,
+command anatomy, Tab completion, and a grounded `spell cast` plan.
 
-`spell cast "create a github issue and open a pull request"` turns a complex
-multi-step goal into validated GitHub CLI commands from the hosted server. No
-local API key is needed.
+[![Watch the Spell terminal demo video](docs/assets/demo-poster.png)](docs/assets/demo.mp4)
 
-<p align="center">
-  <img src="docs/assets/demo-cast.gif" width="760" alt="Terminal demo: spell cast create a github issue and open a pull request returns gh issue create and gh pr create">
-</p>
+[Watch the 23-second silent MP4 demo](docs/assets/demo.mp4).
+It is 1280x720 H.264 with no audio track. The recording uses `spell` v1.6.1 and
+shows:
 
-`spell "purge cloudflare cache" -n 5` is deterministic, offline search across
-every installed tool, including deep Cloudflare command trees.
+- `spell "clean unused docker images" -n 5` ranks actionable Docker commands
+  offline.
+- `spell gh pr checkout` shows syntax, validated flags, and examples from the
+  generated spellbook.
+- `spell gh pr c` plus Tab completes to `spell gh pr create`.
+- `spell cast "create a github release, upload an asset, and purge cloudflare
+  cache"` returns three grounded steps with flags checked against the
+  spellbook, including a destructive-command warning and `--dry-run` preview.
 
-<p align="center">
-  <img src="docs/assets/demo-search.gif" width="760" alt="Terminal demo: spell purge cloudflare cache lists ranked Cloudflare cache purge, purge-environment, and invalidate commands">
-</p>
-
-PowerShell 7 predictive IntelliSense completes complex GitHub CLI commands
-live: typing `spell gh pr cr` suggests `spell gh pr create`, Tab accepts it,
-then typing `--draft` and Esc leaves the complete `spell gh pr create --draft`
-command ready to run.
-
-<p align="center">
-  <img src="docs/assets/demo-completion.gif" width="760" alt="PowerShell demo: typing spell gh pr cr suggests spell gh pr create, Tab accepts it, and the line completes to spell gh pr create --draft">
-</p>
-
-Zsh with zsh-autocomplete shows live full command lines as you type. Here
-`spell terraform pl` suggests `spell terraform plan`; pressing Tab inserts the
-complete command. `install.sh` sets this up automatically when `git` is
-available.
-
-<p align="center">
-  <img src="docs/assets/demo-zsh.gif" width="760" alt="Zsh demo: typing spell terraform pl suggests spell terraform plan and Tab completes the command line">
-</p>
-
-### Video with typing sound
-
-A short polished recording of `spell cast "create a ec2 instance and attach a
-elastic ip"` with mechanical-key typing sound and three validated AWS CLI
-steps:
-
-[![Play the AWS EC2 cast terminal demo video with typing sound](docs/assets/demo-cast-poster.png)](https://spell.nirbhay.me/demo-cast.mp4)
-
-[Watch the 12-second MP4 demo with sound](https://spell.nirbhay.me/demo-cast.mp4).
-It is 1280x720 H.264 with AAC audio and plays inline in a browser. The file is
-also committed at [docs/assets/demo-cast.mp4](docs/assets/demo-cast.mp4).
+The same video powers the terminal section of the landing page at
+[spell.nirbhay.me](https://spell.nirbhay.me).
 
 ## Try it
 
