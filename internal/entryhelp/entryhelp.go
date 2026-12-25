@@ -216,7 +216,7 @@ func AppendIntentWords(intent, words string) string {
 // SynonymWords maps a command path token to extra search keywords.
 func SynonymWords(token string) []string {
 	switch token {
-	case "delete", "remove", "rm", "rmi", "destroy", "terminate", "purge", "kill", "drain":
+	case "delete", "remove", "rm", "rmi", "destroy", "terminate", "purge", "kill", "drain", "prune":
 		return []string{"delete", "remove", "destroy", "terminate", "purge"}
 	case "list", "ls", "ps", "show", "get", "describe", "view", "inspect", "status", "history", "search", "top":
 		return []string{"list", "show", "get", "describe"}
@@ -240,8 +240,6 @@ func SynonymWords(token string) []string {
 		return []string{"apply"}
 	case "scale", "autoscale":
 		return []string{"scale"}
-	case "prune":
-		return []string{"prune"}
 	case "image", "images", "container", "containers", "volume", "volumes":
 		return []string{"images", "containers"}
 	}

@@ -224,7 +224,9 @@ func fetchCandidatesByID(ctx context.Context, db *sql.DB, ids []string) ([]candi
 	query := `SELECT c.id, c.tool_id, COALESCE(t.name, ''), COALESCE(t.aliases, ''), COALESCE(t.summary, ''),
        c.path, c.summary, c.intent,
        commands_fts.flags, commands_fts.explanation, commands_fts.examples,
-       COALESCE((SELECT group_concat(p.name || ' ' || p.short, ' ') FROM params p WHERE p.command_id = c.id AND p.kind IN ('flag', 'arg')), '')
+       COALESCE((SELECT group_concat(p.name || ' ' || p.short, ' ') FROM params p WHERE p.command_id = c.id AND p.kind IN ('flag', 'arg')), ''),
+       COALESCE(c.synopsis, ''),
+       COALESCE((SELECT e.command FROM examples e WHERE e.command_id = c.id ORDER BY e.ord LIMIT 1), '')
 FROM commands c JOIN commands_fts ON commands_fts.command_id = c.id
 LEFT JOIN tools t ON t.id = c.tool_id
 WHERE c.id IN (` + placeholders + `)`
@@ -240,7 +242,7 @@ WHERE c.id IN (` + placeholders + `)`
 	var out []candidate
 	for rows.Next() {
 		var c candidate
-		if err := rows.Scan(&c.id, &c.tool, &c.toolName, &c.toolAliases, &c.toolSummary, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples, &c.paramNames); err != nil {
+		if err := rows.Scan(&c.id, &c.tool, &c.toolName, &c.toolAliases, &c.toolSummary, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples, &c.paramNames, &c.synopsis, &c.example); err != nil {
 			return nil, fmt.Errorf("scan path candidate: %w", err)
 		}
 		out = append(out, c)

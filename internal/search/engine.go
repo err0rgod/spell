@@ -28,14 +28,22 @@ type Options struct {
 	PathRecall bool
 }
 
+// minConfidentScore is the minimum score for a partial match without a
+// named tool to be shown in normal search. Queries whose best command only
+// weakly overlaps and has no tool or strong-score signal return no results
+// so callers can suggest cast instead of showing confident junk.
+const minConfidentScore = 70.0
+
 // Hit is a ranked search result.
 type Hit struct {
-	EntryID string   `json:"entry_id"`
-	Tool    string   `json:"tool"`
-	Path    []string `json:"path,omitempty"`
-	Summary string   `json:"summary"`
-	Score   float64  `json:"score"`
-	Matched []string `json:"matched,omitempty"`
+	EntryID  string   `json:"entry_id"`
+	Tool     string   `json:"tool"`
+	Path     []string `json:"path,omitempty"`
+	Summary  string   `json:"summary"`
+	Score    float64  `json:"score"`
+	Matched  []string `json:"matched,omitempty"`
+	Example  string   `json:"example,omitempty"`
+	Synopsis string   `json:"synopsis,omitempty"`
 }
 
 // Engine searches one or more spellbook databases. Scores are computed by
@@ -201,6 +209,8 @@ type candidate struct {
 	flags       string
 	explanation string
 	examples    string
+	example     string
+	synopsis    string
 	base        float64
 }
 
@@ -358,6 +368,18 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 		conceptHits := 0.0
 		coveredTokens := 0
 		pathMatchBonus := 0.0
+		matchedTool := false
+		lc := strings.ToLower
+		phraseTokens := make(map[string]struct{})
+		if len(originals) > 1 {
+			prose := lc(c.flags) + "\n" + lc(c.examples) + "\n" + lc(c.explanation)
+			for i := 0; i+1 < len(originals); i++ {
+				if strings.Contains(prose, originals[i]+" "+originals[i+1]) {
+					phraseTokens[originals[i]] = struct{}{}
+					phraseTokens[originals[i+1]] = struct{}{}
+				}
+			}
+		}
 		for _, tok := range originals {
 			tokWeight := 1.0
 			if df, ok := vocab.dfOf(tok); ok && df > 0 {
@@ -396,6 +418,7 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 				// The user named this entry's tool (by ID, name, or alias).
 				// That is as specific as naming the command path, so it earns
 				// the same strong bonus and full coverage.
+				matchedTool = true
 				score += 15.0
 				if best < 1.0 {
 					best = 1.0
@@ -456,6 +479,18 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 				// outrank commands whose path matches the request.
 				if _, ok := flagsSet[tok]; ok {
 					score += 0.15
+				}
+				// A contiguous query phrase found in flag, example, or explanation
+				// prose is much stronger than an incidental single word in a
+				// large help page. Count both tokens as covered so documented
+				// phrases such as "follow redirects" rank high without letting
+				// unrelated words from long help pages dominate.
+				if _, ok := phraseTokens[tok]; ok {
+					score += 2.0
+					if best < 0.75 {
+						best = 0.75
+					}
+					direct = true
 				}
 				if _, ok := explanationSet[tok]; ok {
 					score += 0.5
@@ -797,17 +832,22 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 				score += 15.0
 			}
 		}
+		if !pathRecall && len(originals) > 0 && matchRatio < 0.999 && score < minConfidentScore && !matchedTool {
+			continue
+		}
 		path := []string(nil)
 		if c.path != "" {
 			path = strings.Split(c.path, " ")
 		}
 		hits = append(hits, Hit{
-			EntryID: c.id,
-			Tool:    c.tool,
-			Path:    path,
-			Summary: c.summary,
-			Score:   score,
-			Matched: matched,
+			EntryID:  c.id,
+			Tool:     c.tool,
+			Path:     path,
+			Summary:  c.summary,
+			Score:    score,
+			Matched:  matched,
+			Example:  c.example,
+			Synopsis: c.synopsis,
 		})
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
@@ -827,6 +867,8 @@ func searchCandidates(ctx context.Context, db *sql.DB, match, tool string, candi
        c.path, c.summary, c.intent,
        commands_fts.flags, commands_fts.explanation, commands_fts.examples,
        COALESCE((SELECT group_concat(p.name || ' ' || p.short, ' ') FROM params p WHERE p.command_id = c.id AND p.kind IN ('flag', 'arg')), ''),
+       COALESCE(c.synopsis, ''),
+       COALESCE((SELECT e.command FROM examples e WHERE e.command_id = c.id ORDER BY e.ord LIMIT 1), ''),
        -bm25(commands_fts, 0.0, 5.0, 10.0, 4.0, 2.0, 1.5, 1.0, 4.0) AS score
 FROM commands_fts JOIN commands c ON c.id = commands_fts.command_id
 LEFT JOIN tools t ON t.id = c.tool_id
@@ -846,7 +888,7 @@ WHERE commands_fts MATCH ?`
 	var candidates []candidate
 	for rows.Next() {
 		var c candidate
-		if err := rows.Scan(&c.id, &c.tool, &c.toolName, &c.toolAliases, &c.toolSummary, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples, &c.paramNames, &c.base); err != nil {
+		if err := rows.Scan(&c.id, &c.tool, &c.toolName, &c.toolAliases, &c.toolSummary, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples, &c.paramNames, &c.synopsis, &c.example, &c.base); err != nil {
 			return nil, fmt.Errorf("scan search hit: %w", err)
 		}
 		candidates = append(candidates, c)

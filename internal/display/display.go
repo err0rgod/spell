@@ -127,6 +127,13 @@ func HitLines(hits []search.Hit, toolNames map[string]string) []string {
 			cmd += " " + strings.Join(h.Path, " ")
 		}
 		lines = append(lines, fmt.Sprintf("%2d. %s  %s", i+1, cmd, h.Summary))
+		if i < 3 {
+			if h.Example != "" {
+				lines = append(lines, "    Example: "+h.Example)
+			} else if i == 0 && h.Synopsis != "" {
+				lines = append(lines, "    Usage: "+h.Synopsis)
+			}
+		}
 	}
 	return lines
 }

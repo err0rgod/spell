@@ -61,9 +61,9 @@
       "summary": "A self-sufficient runtime for containers",
       "entries": 508,
       "file": "docker.db.gz",
-      "size": 386636,
-      "sha256": "419aaae6732923366a329a07124a5fadb6b60743638f267bf166dad88ed379a5",
-      "digest": "e9ebc867a5fa9d078837c631bd2505268accd18388d632a151b0b1179676625a"
+      "size": 386700,
+      "sha256": "07d0cec76a150b69518a829a0fb223d8e28cb828f784b677a044a0c0009b5f10",
+      "digest": "ace7a474758440be33502bc085113ef4ec9cf2356d14840a4131b795e267e6d0"
     },
     {
       "tool": "flyctl",
@@ -108,9 +108,9 @@
       "summary": "Distributed version control system",
       "entries": 165,
       "file": "git.db.gz",
-      "size": 293465,
-      "sha256": "3ace824bdc1773e6ee003deeeab7cd141e9d1f496b6284ab48e4e8c27a495251",
-      "digest": "5ca921449023b971a6ce416fbb55986cedd7efad884a70b70c4a1d8e3f8c3c56",
+      "size": 293692,
+      "sha256": "45438e943fdddc84bec3904846e35653d5b1d0b642a2de4082156657fe80e716",
+      "digest": "2858e71af351681f1d577f6fa62cdda828c31dbcd6e68c7a974f7bd1bd008742",
       "bootstrap": true
     },
     {
@@ -131,8 +131,8 @@
       "summary": "kubectl controls the Kubernetes cluster manager.",
       "entries": 109,
       "file": "kubectl.db.gz",
-      "size": 251567,
-      "sha256": "f2212262a9e6fc609398538d1beaa5da391c4c2330e0028862411e7aa93959b2",
+      "size": 251568,
+      "sha256": "f13799c7e11442ec4cf7935cd321402ca321523090c549ba59b2108b20834985",
       "digest": "2b0ea4df67d09f6bd8d3e0384bbd04e0276a72c7d7ba7e5f1d1735d3952bbf31"
     },
     {

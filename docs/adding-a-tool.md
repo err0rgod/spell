@@ -70,7 +70,9 @@ generator.
   long options. `Global` marks inherited/global flags. Descriptions must be
   trimmed and free of line wrapping.
 - `Examples`: parsed examples where available. Do not invent examples that are
-  not grounded in the source.
+  not grounded in the source. An adapter may also ship an optional
+  `fixtures/examples.json` with canonical examples from the tool's
+  documentation for commands whose short help omits them.
 - `Related`: optional IDs that exist in the same tool. Every pack is
   single-tool, so related IDs must stay within the same pack; the generator
   rejects a related ID from another tool. Prefer leaving empty over risking a

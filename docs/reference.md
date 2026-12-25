@@ -245,6 +245,11 @@ suggestion, Up/Down moves through the dropdown (or command history when there
 are fewer than two suggestions), Esc dismisses suggestions, and Enter runs the
 lookup.
 
+Search shows an example command (or a usage line when no example is
+documented) under the top three hits. When no candidate clearly matches the
+query, search prints `No matching commands` and suggests `spell cast` instead
+of returning weak matches.
+
 Flags are parsed anywhere on the line:
 
 - `-a`, `--cast`: alias for cast.
@@ -267,8 +272,10 @@ Every command above has a stable JSON shape for scripts and for the hosted
 
 ```json
 // spell --json -n 5 "undo last commit": array of hits
-[{"entry_id": "git:commit", "tool": "git", "tool_name": "git",
-  "path": ["commit"], "summary": "Record changes to the repository", "score": 51.5}]
+[{"entry_id": "git:reset", "tool": "git", "tool_name": "git",
+  "path": ["reset"], "summary": "Set `HEAD` or the index to a known state",
+  "score": 136.4, "example": "git reset --soft HEAD~1",
+  "synopsis": "git reset [--soft | --mixed | --hard] [<commit>]"}]
 
 // spell gh pr create --json: one full Entry object
 {"id": "gh:pr:create", "tool": "gh", "path": ["pr", "create"], "summary": "...",

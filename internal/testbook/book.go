@@ -37,7 +37,7 @@ func Results() []spellbook.Result {
 			{
 				ID: "git:reset", Tool: "git", Path: []string{"reset"},
 				Summary:  "Reset current HEAD to the specified state",
-				Intent:   "undo unstage reset revert discard",
+				Intent:   "undo unstage reset revert discard commit file pathspec",
 				Synopsis: "git reset [--soft | --mixed | --hard] [<commit>]",
 				Flags: []spellbook.Flag{
 					{Name: "soft", Type: "bool", Description: "Do not touch the index file or the working tree"},
@@ -222,7 +222,7 @@ func Results() []spellbook.Result {
 		Entries: []spellbook.Entry{
 			{ID: "kubectl:get", Tool: "kubectl", Path: []string{"get"}, Summary: "Display one or many resources", Intent: "list show get pods deployments resources", Flags: []spellbook.Flag{{Name: "output", Short: "o", Type: "string", Description: "Output format"}, {Name: "namespace", Short: "n", Type: "string", Description: "Kubernetes namespace"}}},
 			{ID: "kubectl:apply", Tool: "kubectl", Path: []string{"apply"}, Summary: "Apply a configuration to a resource by file name or stdin", Intent: "apply deploy create update resources", Flags: []spellbook.Flag{{Name: "filename", Short: "f", Type: "string", Description: "File that contains configuration"}}},
-			{ID: "kubectl:delete", Tool: "kubectl", Path: []string{"delete"}, Summary: "Delete resources by file names, stdin, resources and names, or by resources and label selector", Intent: "delete remove destroy resources pods", Flags: []spellbook.Flag{{Name: "filename", Short: "f", Type: "string", Description: "File that contains configuration"}}, RiskHints: []string{"destructive"}},
+			{ID: "kubectl:delete", Tool: "kubectl", Path: []string{"delete"}, Summary: "Delete resources by file names, stdin, resources and names, or by resources and label selector", Intent: "delete remove destroy resources pods", Flags: []spellbook.Flag{{Name: "filename", Short: "f", Type: "string", Description: "File that contains configuration"}, {Name: "namespace", Short: "n", Type: "string", Description: "Kubernetes namespace"}}, RiskHints: []string{"destructive"}},
 			{ID: "kubectl:logs", Tool: "kubectl", Path: []string{"logs"}, Summary: "Print the logs for a container in a pod", Intent: "logs log tail pod container", Flags: []spellbook.Flag{{Name: "follow", Short: "f", Type: "bool", Description: "Follow log output"}}},
 		},
 	}
