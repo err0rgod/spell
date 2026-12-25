@@ -125,3 +125,56 @@ func TestUnsupportedPortQueryReturnsNoMatch(t *testing.T) {
 		t.Fatalf("unsupported query returned junk hits: %v", topIDs(hits, 5))
 	}
 }
+
+// gitRepoSearchResults models the real git and AWS CLI entries that compete
+// for "create a git repo": git init is the generic local command, while the
+// SageMaker entry merely creates a Git-backed code repository inside AWS.
+func gitRepoSearchResults() []spellbook.Result {
+	return []spellbook.Result{
+		{
+			Tool: spellbook.ToolInfo{
+				ID: "git", Name: "git", Summary: "Distributed version control system",
+				Version: "2.56.1", SourceKind: "help", SourceRef: "fixture:git", AdapterVersion: "1",
+			},
+			Entries: []spellbook.Entry{{
+				ID: "git:init", Tool: "git", Path: []string{"init"},
+				Summary: "Create an empty Git repository or reinitialize an existing one",
+				Intent:  "init create initialize repository new",
+				Flags: []spellbook.Flag{
+					{Name: "bare", Description: "create a bare repository"},
+					{Name: "shared", Description: "specify that the git repository is to be shared amongst several users"},
+				},
+			}},
+		},
+		{
+			Tool: spellbook.ToolInfo{
+				ID: "awscli", Name: "aws", Summary: "Amazon Web Services command line interface",
+				Version: "2.43.2", SourceKind: "model", SourceRef: "botocore", AdapterVersion: "1",
+			},
+			Entries: []spellbook.Entry{{
+				ID: "awscli:sagemaker:create-code-repository", Tool: "awscli",
+				Path:    []string{"sagemaker", "create-code-repository"},
+				Summary: "Creates a Git repository as a resource in your SageMaker AI account.",
+				Intent:  "create code repository new add sagemaker machine learning models training",
+				Flags: []spellbook.Flag{
+					{Name: "code-repository-name", Description: "The name of the Git repository."},
+					{Name: "git-config", Description: "Specifies details about the repository."},
+				},
+			}},
+		},
+	}
+}
+
+func TestCreateGitRepoPrefersGitInit(t *testing.T) {
+	ctx := context.Background()
+	eng, _ := buildPacks(t, gitRepoSearchResults())
+	for _, query := range []string{"create a git repo", "create a git repository", "make a git repo"} {
+		hits, err := eng.Search(ctx, query, search.Options{Limit: 5})
+		if err != nil {
+			t.Fatalf("Search(%q): %v", query, err)
+		}
+		if len(hits) == 0 || hits[0].EntryID != "git:init" {
+			t.Fatalf("Search(%q) top hits = %v, want git:init first", query, topIDs(hits, 5))
+		}
+	}
+}
