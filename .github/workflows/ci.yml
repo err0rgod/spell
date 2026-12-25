@@ -65,6 +65,60 @@ jobs:
           grep -q "completion.zsh" "$HOME_DIR/.zshrc"
           grep -q "skip_global_compinit=1" "$HOME_DIR/.zshenv"
           test -f "$HOME_DIR/.zsh/zsh-autocomplete/zsh-autocomplete.plugin.zsh"
+      - name: Test installer upgrade and downgrade flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOME_DIR="$RUNNER_TEMP/spell-home"
+          BIN="$HOME_DIR/.local/bin/spell"
+          LATEST="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/spell-cli/spell/releases/latest | sed 's#.*/tag/##')"
+          test "$("$BIN" --version)" = "spell $LATEST"
+          update() {
+            HOME="$HOME_DIR" SPELL_NO_MODIFY_PATH=1 SPELL_NO_COMPLETION=1 \
+              sh scripts/install.sh --dir "$HOME_DIR/.local/bin" "$@"
+          }
+          update --upgrade | grep -q "already up to date"
+          update --downgrade --version v1.8.0 >/dev/null
+          test "$("$BIN" --version)" = "spell v1.8.0"
+          if update --upgrade --version v1.8.0 >/dev/null 2>&1; then
+            echo "upgrade accepted an older target" >&2
+            exit 1
+          fi
+          if update --downgrade >/dev/null 2>&1; then
+            echo "downgrade accepted a missing version" >&2
+            exit 1
+          fi
+          update --upgrade >/dev/null
+          test "$("$BIN" --version)" = "spell $LATEST"
+
+  install-smoke-windows:
+    name: Installer smoke (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test Windows installer upgrade and downgrade flags
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'spell-win-home'
+          Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+          & .\scripts\install.ps1 -Version v1.8.0 -Dir $dir -NoPath -NoCompletion
+          $bin = Join-Path $dir 'spell.exe'
+          if ((& $bin --version) -ne 'spell v1.8.0') {
+            throw 'Windows installer baseline v1.8.0 failed'
+          }
+          & .\scripts\install.ps1 -Upgrade -Dir $dir -NoPath -NoCompletion
+          $latestUrl = (& curl.exe -fsSLI -o NUL -w '%{url_effective}' 'https://github.com/spell-cli/spell/releases/latest').Trim()
+          $latest = $latestUrl.Substring($latestUrl.LastIndexOf('/') + 1)
+          $ver = & $bin --version
+          if ($ver -ne "spell $latest") {
+            throw "Windows installer upgrade expected spell $latest, got $ver"
+          }
+          & .\scripts\install.ps1 -Downgrade -Version v1.8.0 -Dir $dir -NoPath -NoCompletion
+          $ver = & $bin --version
+          if ($ver -ne 'spell v1.8.0') {
+            throw "Windows installer downgrade expected spell v1.8.0, got $ver"
+          }
 
   predictor:
     name: Build SpellPredictor module

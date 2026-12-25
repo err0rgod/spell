@@ -61,8 +61,13 @@ Linux and macOS (POSIX shell). The script checks the SHA-256 checksum from
 curl -fsSL https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.sh | sh
 ```
 
-Pass `--version vX.Y.Z` or `--dir DIR` to pin a release or location. The script
-is also published as a release asset. It writes bash, zsh, and fish completion
+Pass `--upgrade` to update an existing install to the latest release, or
+`--upgrade --version vX.Y.Z` to upgrade to a specific newer release.
+`--downgrade --version vX.Y.Z` installs an explicit older release. The
+installer refuses to move backwards with `--upgrade`, refuses to move forwards
+with `--downgrade`, and reports when the install is already at the requested
+version. Pass `--version vX.Y.Z` or `--dir DIR` to pin a release or location.
+The script is also published as a release asset. It writes bash, zsh, and fish completion
 under `~/.local/share/spell`. When PowerShell 7.2 or newer (`pwsh`) is on PATH,
 it also installs `completion.ps1` and the `SpellPredictor` module there and
 adds a `# >>> spell >>>` block to the PowerShell 7 current user profile that
@@ -79,7 +84,13 @@ Windows (PowerShell). Verifies `SHA256SUMS.txt`, installs to
 irm https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.ps1 | iex
 ```
 
-Pass `-Version vX.Y.Z` or `-Dir DIR` when calling the script directly. The
+Pass `-Upgrade` to update an existing install to the latest release, or
+`-Upgrade -Version vX.Y.Z` to upgrade to a specific newer release.
+`-Downgrade -Version vX.Y.Z` installs an explicit older release; `-Downgrade`
+without a version, or with a version that is not older, fails. When the
+installer replaces a running binary it stops only background
+`spell complete --serve` daemons so the executable is not locked. Pass
+`-Version vX.Y.Z` or `-Dir DIR` when calling the script directly. The
 installer writes `completion.ps1` and `SpellPredictor\SpellPredictor.psd1`
 plus `SpellPredictor.dll` into the install directory and adds a
 `# >>> spell >>>` block to the current user's profile that dot-sources

@@ -2,7 +2,17 @@
 #
 # Usage (PowerShell):
 #   irm https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.ps1 | iex
-#   .\scripts\install.ps1 [-Version v1.0.0] [-Dir "$env:LOCALAPPDATA\Programs\spell"] [-NoPath] [-NoCompletion] [-NoPredictor]
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.ps1))) -Upgrade
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.ps1))) -Downgrade -Version v1.8.0
+#   .\scripts\install.ps1 [-Upgrade | -Downgrade] [-Version v1.0.0] [-Dir "$env:LOCALAPPDATA\Programs\spell"] [-NoPath] [-NoCompletion] [-NoPredictor]
+#
+# Options:
+#   -Upgrade               upgrade an existing install to the latest release
+#                          (or to -Version when it is newer)
+#   -Downgrade             downgrade an existing install to an older release;
+#                          requires -Version vX.Y.Z (or SPELL_VERSION)
+#   -Version vX.Y.Z        install a specific release tag
+#   -Dir DIR               install directory
 #
 # Environment:
 #   SPELL_VERSION          release tag to install (default: latest)
@@ -22,6 +32,8 @@
 param(
     [string]$Version = $env:SPELL_VERSION,
     [string]$Dir = $env:SPELL_INSTALL_DIR,
+    [switch]$Upgrade,
+    [switch]$Downgrade,
     [switch]$NoPath,
     [switch]$NoCompletion,
     [switch]$NoPredictor
@@ -216,6 +228,120 @@ function Get-Sha256 {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+# Compare two release tags such as v1.8.1 and return -1, 0, or 1. Numeric
+# major.minor.patch components compare in order and a prerelease suffix sorts
+# before the corresponding final release.
+function Compare-SemVer {
+    param([string]$A, [string]$B)
+    $left = ([string]$A).Trim()
+    $right = ([string]$B).Trim()
+    if ($left.StartsWith('v', [StringComparison]::OrdinalIgnoreCase)) { $left = $left.Substring(1) }
+    if ($right.StartsWith('v', [StringComparison]::OrdinalIgnoreCase)) { $right = $right.Substring(1) }
+    $leftPre = ''
+    $rightPre = ''
+    $idx = $left.IndexOf('-')
+    if ($idx -ge 0) { $leftPre = $left.Substring($idx + 1); $left = $left.Substring(0, $idx) }
+    $idx = $right.IndexOf('-')
+    if ($idx -ge 0) { $rightPre = $right.Substring($idx + 1); $right = $right.Substring(0, $idx) }
+    $idx = $left.IndexOf('+')
+    if ($idx -ge 0) { $left = $left.Substring(0, $idx) }
+    $idx = $right.IndexOf('+')
+    if ($idx -ge 0) { $right = $right.Substring(0, $idx) }
+    $av = @($left.Split('.'))
+    $bv = @($right.Split('.'))
+    $n = [Math]::Max($av.Length, $bv.Length)
+    for ($i = 0; $i -lt $n; $i++) {
+        $x = 0
+        $y = 0
+        if ($i -lt $av.Length) { [void][int]::TryParse($av[$i], [ref]$x) }
+        if ($i -lt $bv.Length) { [void][int]::TryParse($bv[$i], [ref]$y) }
+        if ($x -gt $y) { return 1 }
+        if ($x -lt $y) { return -1 }
+    }
+    if ($leftPre -eq $rightPre) { return 0 }
+    if ($leftPre -eq '') { return 1 }
+    if ($rightPre -eq '') { return -1 }
+    return [Math]::Sign([string]::CompareOrdinal($leftPre, $rightPre))
+}
+
+# Return the installed spell version tag from ExePath, or $null when no
+# installed binary exists there or it cannot report a version.
+function Get-InstalledSpellVersion {
+    param([string]$ExePath)
+    if (-not [System.IO.File]::Exists($ExePath)) { return $null }
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $raw = & $ExePath --version 2>$null
+        if ($null -ne $raw) {
+            foreach ($line in @($raw)) {
+                $text = ([string]$line).Trim()
+                if ($text -match '(?i)^spell\s+(\S+)$') { return $Matches[1] }
+            }
+        }
+    } catch {
+        return $null
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+    return $null
+}
+
+# Stop only background spell completion daemons so the Windows executable can
+# be replaced. Interactive spell sessions keep running.
+function Stop-SpellCompletionDaemon {
+    try {
+        $processes = Get-CimInstance Win32_Process -Filter "Name='spell.exe'" -ErrorAction Stop
+        foreach ($proc in @($processes)) {
+            $cmd = [string]$proc.CommandLine
+            if ($cmd -match '(?i)\bcomplete\b.*\s--serve\b') {
+                try {
+                    Stop-Process -Id ([int]$proc.ProcessId) -Force -ErrorAction SilentlyContinue
+                } catch {
+                    # Best effort; the replacement attempt reports a real lock.
+                }
+            }
+        }
+    } catch {
+        # CIM may be unavailable in constrained environments; try the copy.
+    }
+}
+
+# Replace the installed executable. Stop completion daemons first, then retry
+# through a rename when another process briefly holds the target file.
+function Copy-SpellExecutable {
+    param([string]$Source, [string]$Destination)
+    Stop-SpellCompletionDaemon
+    $firstError = $null
+    try {
+        [System.IO.File]::Copy($Source, $Destination, $true)
+        return
+    } catch {
+        $firstError = $_.Exception.Message
+    }
+    Start-Sleep -Milliseconds 250
+    try {
+        [System.IO.File]::Copy($Source, $Destination, $true)
+        return
+    } catch {
+        $secondError = $_.Exception.Message
+    }
+    $backup = $Destination + '.old'
+    try {
+        if ([System.IO.File]::Exists($backup)) { [System.IO.File]::Delete($backup) }
+        if ([System.IO.File]::Exists($Destination)) { [System.IO.File]::Move($Destination, $backup) }
+        [System.IO.File]::Copy($Source, $Destination, $false)
+        if ([System.IO.File]::Exists($backup)) {
+            try { [System.IO.File]::Delete($backup) } catch { }
+        }
+    } catch {
+        if ([System.IO.File]::Exists($backup) -and -not [System.IO.File]::Exists($Destination)) {
+            try { [System.IO.File]::Move($backup, $Destination) } catch { }
+        }
+        throw "Could not replace $Destination ($firstError; $secondError; $($_.Exception.Message))"
+    }
+}
+
 # Download SpellPredictor.psd1 and SpellPredictor.dll from BaseUrl into
 # TempDir, verify both against SumsFile, and only then publish them into
 # TargetDir\SpellPredictor using temp files plus replace or move. Returns
@@ -391,6 +517,21 @@ if ([string]::IsNullOrWhiteSpace($Dir)) {
 }
 $Dir = Resolve-FullDirectory $Dir
 
+if ($Upgrade -and $Downgrade) {
+    throw 'Use either -Upgrade or -Downgrade, not both.'
+}
+$spellExe = Join-Path $Dir 'spell.exe'
+$currentVersion = $null
+if ($Upgrade -or $Downgrade) {
+    $currentVersion = Get-InstalledSpellVersion -ExePath $spellExe
+    if ([string]::IsNullOrWhiteSpace($currentVersion)) {
+        throw "no existing spell installation found at $spellExe; run the installer without -Upgrade or -Downgrade"
+    }
+    if ($Downgrade -and ([string]::IsNullOrWhiteSpace($Version) -or $Version -eq 'latest')) {
+        throw '-Downgrade requires -Version vX.Y.Z (or SPELL_VERSION).'
+    }
+}
+
 if (-not $Version -or $Version -eq '') {
     # Follow the latest release page to find its tag. Windows PowerShell
     # exposes the final URI as BaseResponse.ResponseUri while PowerShell 7
@@ -433,6 +574,29 @@ if (-not $Version -or $Version -eq 'latest') {
     throw 'could not resolve the latest release tag; pass -Version vX.Y.Z'
 }
 
+if ($Upgrade -or $Downgrade) {
+    $cmp = Compare-SemVer -A $Version -B $currentVersion
+    if ($Upgrade) {
+        if ($cmp -le 0) {
+            if ($cmp -eq 0) {
+                Write-Host "spell is already up to date ($currentVersion)."
+                return
+            }
+            throw "target $Version is older than installed $currentVersion; use -Downgrade -Version $Version"
+        }
+        Write-Host "Upgrading spell $currentVersion -> $Version..."
+    } else {
+        if ($cmp -ge 0) {
+            if ($cmp -eq 0) {
+                Write-Host "spell is already at $currentVersion."
+                return
+            }
+            throw "target $Version is newer than installed $currentVersion; use -Upgrade"
+        }
+        Write-Host "Downgrading spell $currentVersion -> $Version..."
+    }
+}
+
 $arch = 'amd64'
 if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') {
     $arch = 'arm64'
@@ -458,8 +622,7 @@ try {
 
     Expand-Archive -Path (Join-Path $tmp $asset) -DestinationPath $tmp -Force
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-    $spellExe = Join-Path $Dir 'spell.exe'
-    Copy-Item (Join-Path $tmp 'spell.exe') $spellExe -Force
+    Copy-SpellExecutable -Source (Join-Path $tmp 'spell.exe') -Destination $spellExe
     Write-Host "Installed $spellExe ($Version)"
 
     $userPathOk = $false
