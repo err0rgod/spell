@@ -59,6 +59,23 @@ gets a live list with bright cyan matching through zsh-autocomplete.
   <img src="docs/assets/demo-completion.gif" width="760" alt="PowerShell demo: typing spell git comm shows live suggestions from the predictor">
 </p>
 
+Zsh with zsh-autocomplete shows live full command lines as you type, with the
+typed prefix highlighted cyan. `install.sh` sets this up automatically when
+`git` is available.
+
+<p align="center">
+  <img src="docs/assets/demo-zsh.gif" width="760" alt="Zsh demo: typing spell git comm shows live full-command suggestions with a cyan prefix">
+</p>
+
+### Video with typing sound
+
+A short polished recording of `spell cast` with mechanical-key typing sound:
+
+[![Play the spell cast terminal demo video with typing sound](docs/assets/demo-cast-poster.png)](docs/assets/demo-cast.mp4)
+
+[Watch or download the 12-second MP4 demo](docs/assets/demo-cast.mp4). It is
+1280x720 H.264 with AAC audio and plays in any browser or video player.
+
 ## Try it
 
 ```sh
