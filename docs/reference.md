@@ -58,7 +58,7 @@ Linux and macOS (POSIX shell). The script checks the SHA-256 checksum from
 `/usr/local/bin` is not writable:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.sh | sh
 ```
 
 Pass `--version vX.Y.Z` or `--dir DIR` to pin a release or location. The script
@@ -76,7 +76,7 @@ Windows (PowerShell). Verifies `SHA256SUMS.txt`, installs to
 `%LOCALAPPDATA%\Programs\spell`, and adds that directory to the user PATH:
 
 ```
-irm https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.ps1 | iex
 ```
 
 Pass `-Version vX.Y.Z` or `-Dir DIR` when calling the script directly. The
@@ -214,7 +214,7 @@ Environment overrides:
 | Variable | Effect |
 | --- | --- |
 | `SPELL_PACKS_DIR` | installed packs directory (default `os.UserConfigDir()/spell/packs`) |
-| `SPELL_PACKS_URL` | pack source URL or local directory (default `https://github.com/err0rgod/spell/releases/latest/download`) |
+| `SPELL_PACKS_URL` | pack source URL or local directory (default `https://github.com/spell-cli/spell/releases/latest/download`) |
 | `SPELL_PACK_PUBLIC_KEY` | optional Ed25519 public key (base64, hex, or PEM) that enables `packs.json.sig` verification and overrides the embedded key |
 | `SPELL_SPELLBOOK` | path to one SQLite database for development; bypasses installed and bootstrap packs |
 | `SPELL_QUIET` | boolean override for quiet suggestions (same as `spell quiet on` or `off`) |
@@ -418,7 +418,7 @@ When `SPELL_CAST_MODE` and `provider.mode` are unset, configuring an API key
 (`TOKENHARBOR_API_KEY`, `SPELL_LLM_API_KEY`, or `provider.api_key`) selects
 direct mode automatically. Force either backend with `SPELL_CAST_MODE=direct`
 or `SPELL_CAST_MODE=server`. The companion repository
-[spellweb](https://github.com/err0rgod/spellweb) implements the server API,
+[spellweb](https://github.com/spell-cli/spellweb) implements the server API,
 provider proxy, quotas, and audit logging.
 
 ```

@@ -14,7 +14,7 @@ if [ -z "$TAG" ]; then
   echo "usage: $0 <tag>" >&2
   exit 2
 fi
-REPO="${GITHUB_REPOSITORY:-err0rgod/spell}"
+REPO="${GITHUB_REPOSITORY:-spell-cli/spell}"
 
 cd "$(dirname "$0")/.."
 

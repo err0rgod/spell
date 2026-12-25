@@ -5,7 +5,7 @@
 Please report security vulnerabilities privately through GitHub Security
 Advisories on this repository:
 
-https://github.com/err0rgod/spell/security/advisories/new
+https://github.com/spell-cli/spell/security/advisories/new
 
 Do not open a public issue for a vulnerability, and do not include API keys,
 tokens, or other secrets in an advisory, issue, comment, or commit. If a
@@ -27,7 +27,7 @@ Spell is a local CLI. Security-relevant areas include:
 - Validation of model proposals against the spellbook.
 - Provider and cast server credential handling, error messages, and logs.
 - Hosted cast proxy behavior and the companion repository
-  [spellweb](https://github.com/err0rgod/spellweb).
+  [spellweb](https://github.com/spell-cli/spellweb).
 
 ## Supported versions
 

@@ -2,7 +2,9 @@
 
 Thanks for helping improve Spell. Contributions of bug fixes, new tool
 adapters, documentation, tests, and shell integration improvements are
-welcome.
+welcome. By participating, you agree to follow the
+[Code of Conduct](CODE_OF_CONDUCT.md). For support channels, see
+[SUPPORT.md](SUPPORT.md).
 
 ## Ground rules
 
@@ -21,7 +23,7 @@ Requirements: Go 1.26 or newer for the CLI. The spellbook packs use a pure Go
 SQLite driver, so `CGO_ENABLED=0` builds are supported.
 
 ```sh
-git clone https://github.com/err0rgod/spell.git
+git clone https://github.com/spell-cli/spell.git
 cd spell
 go build ./...
 go test ./...

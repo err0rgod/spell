@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Questions and ideas
-    url: https://github.com/err0rgod/spell/discussions
+    url: https://github.com/spell-cli/spell/discussions
     about: Ask questions, propose designs, or discuss tool support.
   - name: Security report
-    url: https://github.com/err0rgod/spell/security/advisories/new
+    url: https://github.com/spell-cli/spell/security/advisories/new
     about: Report vulnerabilities privately. Do not open public issues for security problems.

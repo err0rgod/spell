@@ -1,8 +1,8 @@
 # Spell
 
-[![CI](https://github.com/err0rgod/spell/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/err0rgod/spell/actions/workflows/ci.yml)
-[![Release](https://github.com/err0rgod/spell/actions/workflows/release.yml/badge.svg)](https://github.com/err0rgod/spell/actions/workflows/release.yml)
-[![Latest release](https://img.shields.io/github/v/release/err0rgod/spell)](https://github.com/err0rgod/spell/releases/latest)
+[![CI](https://github.com/spell-cli/spell/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/spell-cli/spell/actions/workflows/ci.yml)
+[![Release](https://github.com/spell-cli/spell/actions/workflows/release.yml/badge.svg)](https://github.com/spell-cli/spell/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/spell-cli/spell)](https://github.com/spell-cli/spell/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Hosted](https://img.shields.io/badge/hosted-spell.nirbhay.me-black)](https://spell.nirbhay.me)
 
@@ -14,7 +14,7 @@ flag against its generated SQLite spellbook, and can run the validated steps
 after you confirm. No shell guessing, no invented flags.
 
 - **Web app and hosted cast:** [spell.nirbhay.me](https://spell.nirbhay.me)
-- **Companion server:** [err0rgod/spellweb](https://github.com/err0rgod/spellweb)
+- **Companion server:** [spell-cli/spellweb](https://github.com/spell-cli/spellweb)
 - **License:** MIT. Use it, fork it, contribute.
 
 ## Install
@@ -22,13 +22,13 @@ after you confirm. No shell guessing, no invented flags.
 Linux and macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.sh | sh
 ```
 
 Windows PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.ps1 | iex
 ```
 
 The one-line installers verify checksums, install the binary, add it to PATH,
@@ -161,7 +161,7 @@ Requirements: Go 1.26 or newer. The SQLite driver is pure Go, so
 `CGO_ENABLED=0` builds work everywhere.
 
 ```sh
-git clone https://github.com/err0rgod/spell.git
+git clone https://github.com/spell-cli/spell.git
 cd spell
 go build ./cmd/spell
 go test ./...
@@ -176,16 +176,20 @@ go run ./tools/spellgen -check
 | [docs/architecture.md](docs/architecture.md) | Package architecture and design decisions |
 | [docs/adding-a-tool.md](docs/adding-a-tool.md) | Adapter contract and how to add tool packs |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, tests, and pull request checklist |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community standards and enforcement guidelines |
+| [SUPPORT.md](SUPPORT.md) | Documentation, discussions, issue, and security channels |
 | [SECURITY.md](SECURITY.md) | Private vulnerability reporting and security scope |
 | [AGENTS.md](AGENTS.md) | Engineering rules used by contributors and agents |
 
 ## Community
 
-- Questions, ideas, and tool proposals: [GitHub Discussions](https://github.com/err0rgod/spell/discussions)
-- Bugs and feature requests: [issues](https://github.com/err0rgod/spell/issues) (templates are provided)
-- Security reports: [private security advisory](https://github.com/err0rgod/spell/security/advisories/new), never a public issue
+- Questions, ideas, and tool proposals: [GitHub Discussions](https://github.com/spell-cli/spell/discussions)
+- Bugs and feature requests: [issues](https://github.com/spell-cli/spell/issues) (templates are provided)
+- Security reports: [private security advisory](https://github.com/spell-cli/spell/security/advisories/new), never a public issue
+- Support channels: [SUPPORT.md](SUPPORT.md)
+- Community guidelines: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
-If Spell saves you a lookup, [star the repository](https://github.com/err0rgod/spell)
+If Spell saves you a lookup, [star the repository](https://github.com/spell-cli/spell)
 and tell your team. Contributions are welcome.
 
 ## License

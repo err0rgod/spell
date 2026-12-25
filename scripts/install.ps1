@@ -1,7 +1,7 @@
 # Install the spell CLI on Windows.
 #
 # Usage (PowerShell):
-#   irm https://raw.githubusercontent.com/err0rgod/spell/master/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.ps1 | iex
 #   .\scripts\install.ps1 [-Version v1.0.0] [-Dir "$env:LOCALAPPDATA\Programs\spell"] [-NoPath] [-NoCompletion] [-NoPredictor]
 #
 # Environment:
@@ -28,7 +28,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = 'err0rgod/spell'
+$repo = 'spell-cli/spell'
 
 if (-not [string]::IsNullOrEmpty($env:SPELL_NO_MODIFY_PATH)) { $NoPath = $true }
 if (-not [string]::IsNullOrEmpty($env:SPELL_NO_COMPLETION)) { $NoCompletion = $true }

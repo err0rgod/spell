@@ -15,7 +15,7 @@
     PrivateData = @{
         PSData = @{
             Tags = @('spell', 'completion', 'PSReadLine', 'predictor')
-            ProjectUri = 'https://github.com/err0rgod/spell'
+            ProjectUri = 'https://github.com/spell-cli/spell'
         }
     }
 }
