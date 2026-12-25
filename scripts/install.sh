@@ -3,7 +3,17 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.sh | sh
-#   ./install.sh [--version v1.0.0] [--dir /usr/local/bin]
+#   curl -fsSL https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.sh | sh -s -- --upgrade
+#   curl -fsSL https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.sh | sh -s -- --downgrade --version v1.8.0
+#   ./install.sh [--upgrade | --downgrade] [--version v1.0.0] [--dir /usr/local/bin]
+#
+# Options:
+#   --upgrade              upgrade an existing install to the latest release
+#                          (or to --version when it is newer)
+#   --downgrade            downgrade an existing install to an older release;
+#                          requires --version vX.Y.Z (or SPELL_VERSION)
+#   --version vX.Y.Z       install a specific release tag
+#   --dir DIR              install directory
 #
 # Environment:
 #   SPELL_VERSION          release tag to install (default: latest)
@@ -39,9 +49,19 @@ NO_MODIFY_PATH="${SPELL_NO_MODIFY_PATH:-}"
 NO_COMPLETION="${SPELL_NO_COMPLETION:-}"
 NO_PREDICTOR="${SPELL_NO_PREDICTOR:-}"
 NO_ZSH_AUTOCOMPLETE="${SPELL_NO_ZSH_AUTOCOMPLETE:-}"
+UPGRADE=0
+DOWNGRADE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --upgrade)
+      UPGRADE=1
+      shift
+      ;;
+    --downgrade)
+      DOWNGRADE=1
+      shift
+      ;;
     --version)
       VERSION="${2:-}"
       shift 2
@@ -51,7 +71,7 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -61,8 +81,49 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "$UPGRADE" = "1" ] && [ "$DOWNGRADE" = "1" ]; then
+  echo "spell: use either --upgrade or --downgrade, not both" >&2
+  exit 2
+fi
+
 warn() {
   echo "spell: warning: $*" >&2
+}
+
+# version_cmp prints -1, 0, or 1 comparing two release tags such as v1.8.1.
+# Numeric major.minor.patch components are compared in order; a prerelease
+# suffix sorts before the corresponding final release.
+version_cmp() {
+  awk -v a="$1" -v b="$2" 'BEGIN {
+    sub(/^[vV]/, "", a)
+    sub(/^[vV]/, "", b)
+    ai = index(a, "-")
+    if (ai > 0) { ap = substr(a, ai + 1); a = substr(a, 1, ai - 1) } else { ap = "" }
+    bi = index(b, "-")
+    if (bi > 0) { bp = substr(b, bi + 1); b = substr(b, 1, bi - 1) } else { bp = "" }
+    na = split(a, av, ".")
+    nb = split(b, bv, ".")
+    n = na > nb ? na : nb
+    for (i = 1; i <= n; i++) {
+      x = (i <= na && av[i] ~ /^[0-9]+$/) ? av[i] + 0 : 0
+      y = (i <= nb && bv[i] ~ /^[0-9]+$/) ? bv[i] + 0 : 0
+      if (x > y) { print 1; exit }
+      if (x < y) { print -1; exit }
+    }
+    if (ap == bp) { print 0; exit }
+    if (ap == "") { print 1; exit }
+    if (bp == "") { print -1; exit }
+    print (ap > bp) ? 1 : -1
+  }'
+}
+
+# installed_version prints the version tag of the spell binary in INSTALL_DIR,
+# or nothing when no installed binary exists there.
+installed_version() {
+  if [ ! -x "$INSTALL_DIR/spell" ]; then
+    return 0
+  fi
+  "$INSTALL_DIR/spell" --version 2>/dev/null | awk 'NR == 1 { print $NF }'
 }
 
 # Escape a value so it can be embedded between double quotes in a POSIX
@@ -510,6 +571,34 @@ case "$arch" in
     ;;
 esac
 
+if [ -z "$INSTALL_DIR" ]; then
+  if [ -w /usr/local/bin ] 2>/dev/null; then
+    INSTALL_DIR="/usr/local/bin"
+  else
+    INSTALL_DIR="$HOME/.local/bin"
+  fi
+fi
+case "$INSTALL_DIR" in
+  /*) ;;
+  *) INSTALL_DIR="$PWD/$INSTALL_DIR" ;;
+esac
+while [ "$INSTALL_DIR" != "/" ] && [ "${INSTALL_DIR%/}" != "$INSTALL_DIR" ]; do
+  INSTALL_DIR="${INSTALL_DIR%/}"
+done
+
+CURRENT_VERSION=""
+if [ "$UPGRADE" = "1" ] || [ "$DOWNGRADE" = "1" ]; then
+  CURRENT_VERSION="$(installed_version)"
+  if [ -z "$CURRENT_VERSION" ]; then
+    echo "spell: no existing spell installation found at $INSTALL_DIR/spell; run the installer without --upgrade or --downgrade" >&2
+    exit 1
+  fi
+  if [ "$DOWNGRADE" = "1" ] && { [ -z "$VERSION" ] || [ "$VERSION" = "latest" ]; }; then
+    echo "spell: --downgrade requires --version vX.Y.Z (or SPELL_VERSION)" >&2
+    exit 2
+  fi
+fi
+
 if [ -z "$VERSION" ]; then
   # Resolve the latest tag without requiring the API rate limit.
   VERSION="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" | sed 's#.*/tag/##')"
@@ -517,6 +606,31 @@ fi
 if [ -z "$VERSION" ] || [ "$VERSION" = "latest" ]; then
   echo "spell: could not resolve the latest release tag; pass --version vX.Y.Z" >&2
   exit 1
+fi
+
+if [ "$UPGRADE" = "1" ] || [ "$DOWNGRADE" = "1" ]; then
+  cmp="$(version_cmp "$VERSION" "$CURRENT_VERSION")"
+  if [ "$UPGRADE" = "1" ]; then
+    if [ "$cmp" -le 0 ]; then
+      if [ "$cmp" -eq 0 ]; then
+        echo "spell is already up to date ($CURRENT_VERSION)."
+        exit 0
+      fi
+      echo "spell: target $VERSION is older than installed $CURRENT_VERSION; use --downgrade --version $VERSION" >&2
+      exit 1
+    fi
+    echo "Upgrading spell $CURRENT_VERSION -> $VERSION..."
+  else
+    if [ "$cmp" -ge 0 ]; then
+      if [ "$cmp" -eq 0 ]; then
+        echo "spell is already at $CURRENT_VERSION."
+        exit 0
+      fi
+      echo "spell: target $VERSION is newer than installed $CURRENT_VERSION; use --upgrade" >&2
+      exit 1
+    fi
+    echo "Downgrading spell $CURRENT_VERSION -> $VERSION..."
+  fi
 fi
 
 asset="spell_${VERSION}_${os}_${arch}.tar.gz"
@@ -534,20 +648,6 @@ if ! verify_checksum "$tmp/SHA256SUMS.txt" "$tmp/$asset" "$asset"; then
 fi
 
 tar -xzf "$tmp/$asset" -C "$tmp"
-if [ -z "$INSTALL_DIR" ]; then
-  if [ -w /usr/local/bin ] 2>/dev/null; then
-    INSTALL_DIR="/usr/local/bin"
-  else
-    INSTALL_DIR="$HOME/.local/bin"
-  fi
-fi
-case "$INSTALL_DIR" in
-  /*) ;;
-  *) INSTALL_DIR="$PWD/$INSTALL_DIR" ;;
-esac
-while [ "$INSTALL_DIR" != "/" ] && [ "${INSTALL_DIR%/}" != "$INSTALL_DIR" ]; do
-  INSTALL_DIR="${INSTALL_DIR%/}"
-done
 mkdir -p "$INSTALL_DIR"
 install -m 0755 "$tmp/spell" "$INSTALL_DIR/spell" 2>/dev/null || {
   cp "$tmp/spell" "$INSTALL_DIR/spell"

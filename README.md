@@ -36,6 +36,31 @@ set up shell completion for your detected shells, and install the PowerShell 7
 predictive suggestions module when available. Restart your shell or open a new
 terminal, then run `spell --version`.
 
+Update an existing install to the latest release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.sh | sh -s -- --upgrade
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.ps1))) -Upgrade
+```
+
+Downgrade to an older release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.sh | sh -s -- --downgrade --version v1.8.0
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/spell-cli/spell/master/scripts/install.ps1))) -Downgrade -Version v1.8.0
+```
+
+The installers never downgrade or upgrade by accident: `--upgrade`/`-Upgrade`
+only moves to a newer release, and `--downgrade`/`-Downgrade` requires an
+explicit older `--version`/`-Version`. `spell update` refreshes installed tool
+packs; use the installer flags to update the Spell binary itself.
+
 ## Demo
 
 One silent terminal workflow video covers the full loop: offline search,
