@@ -164,7 +164,7 @@ func pathMatchScore(doc *pathDoc, originals []string) float64 {
 		} else if len(tok) >= 3 && hasPrefixToken(doc.set, tok) {
 			best = 0.8
 		} else {
-			for _, syn := range lexicon[tok] {
+			for _, syn := range lexiconFor(tok) {
 				if _, stop := stopTokens[syn]; stop {
 					continue
 				}
@@ -203,7 +203,7 @@ func pathTokenCovered(pt string, originals []string) bool {
 		if tokenMatchesWord(pt, tok) || (len(tok) >= 3 && strings.HasPrefix(pt, tok)) {
 			return true
 		}
-		for _, syn := range lexicon[tok] {
+		for _, syn := range lexiconFor(tok) {
 			if _, stop := stopTokens[syn]; stop {
 				continue
 			}
@@ -223,7 +223,8 @@ func fetchCandidatesByID(ctx context.Context, db *sql.DB, ids []string) ([]candi
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	query := `SELECT c.id, c.tool_id, COALESCE(t.name, ''), COALESCE(t.aliases, ''), COALESCE(t.summary, ''),
        c.path, c.summary, c.intent,
-       commands_fts.flags, commands_fts.explanation, commands_fts.examples
+       commands_fts.flags, commands_fts.explanation, commands_fts.examples,
+       COALESCE((SELECT group_concat(p.name || ' ' || p.short, ' ') FROM params p WHERE p.command_id = c.id AND p.kind IN ('flag', 'arg')), '')
 FROM commands c JOIN commands_fts ON commands_fts.command_id = c.id
 LEFT JOIN tools t ON t.id = c.tool_id
 WHERE c.id IN (` + placeholders + `)`
@@ -239,7 +240,7 @@ WHERE c.id IN (` + placeholders + `)`
 	var out []candidate
 	for rows.Next() {
 		var c candidate
-		if err := rows.Scan(&c.id, &c.tool, &c.toolName, &c.toolAliases, &c.toolSummary, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples); err != nil {
+		if err := rows.Scan(&c.id, &c.tool, &c.toolName, &c.toolAliases, &c.toolSummary, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples, &c.paramNames); err != nil {
 			return nil, fmt.Errorf("scan path candidate: %w", err)
 		}
 		out = append(out, c)

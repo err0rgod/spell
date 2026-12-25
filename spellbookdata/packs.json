@@ -38,9 +38,9 @@
       "summary": "The Cloudflare CLI - manage your Cloudflare resources",
       "entries": 800,
       "file": "cloudflare.db.gz",
-      "size": 702164,
-      "sha256": "2edd6990dd6a482631849563d6ca0840df06fe5d6e0b0c8548542cb742abec40",
-      "digest": "1bcf1082d4430df1c457fdbd31e6d1923dd00dcd0c7c07b1ad150c6dbd3727a0"
+      "size": 701759,
+      "sha256": "ffbfcab48912d40a7f6df407a6466f524b469280127fbbc97e5ffc139fd9cce1",
+      "digest": "21a864d361d6581b0d3a53c622c7e2346135a68b461ebe90973ffbf0538497fb"
     },
     {
       "tool": "curl",

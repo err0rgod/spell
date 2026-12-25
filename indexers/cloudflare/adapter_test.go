@@ -174,6 +174,15 @@ func TestRepresentativeEntries(t *testing.T) {
 		t.Errorf("dns records list intent %q misses the zone synonym", list.Intent)
 	}
 
+	// A DNS record creation command survives the capture budget.
+	createRecord := findEntry(t, res, "dns", "records", "create")
+	if createRecord.Synopsis != "cf dns records create" {
+		t.Errorf("dns records create synopsis = %q", createRecord.Synopsis)
+	}
+	if !strings.Contains(createRecord.Summary, "DNS Record") {
+		t.Errorf("dns records create summary = %q", createRecord.Summary)
+	}
+
 	// A top-level group with nested commands and global flags.
 	workers := findEntry(t, res, "workers")
 	if !strings.Contains(workers.Summary, "serverless") {

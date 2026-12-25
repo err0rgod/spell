@@ -38,6 +38,7 @@ const (
 var seedPaths = [][]string{
 	{"dns", "records"},
 	{"dns", "records", "list"},
+	{"dns", "records", "create"},
 	{"workers", "delete"},
 }
 

@@ -1,5 +1,7 @@
 package search
 
+import "strings"
+
 // lexiconGroups maps tool-agnostic concepts to words that commonly express
 // them in command names and documentation. The lexicon is deterministic and
 // local; it lets natural intent queries such as "undo last commit" reach
@@ -23,7 +25,8 @@ var lexiconGroups = [][]string{
 	{"cluster", "clusters", "node", "nodes", "namespace", "namespaces", "workload", "workloads"},
 	{"user", "users", "member", "members", "account", "accounts", "team", "teams", "organization", "organizations", "org", "orgs"},
 	{"permission", "permissions", "role", "roles", "access", "policy", "policies", "iam", "authorize", "authorization"},
-	{"network", "dns", "domain", "domains", "record", "records", "zone", "zones", "hostname", "hostnames"},
+	{"dns", "domain", "domains", "record", "records", "zone", "zones", "hostname", "hostnames"},
+	{"network", "networks", "vpc", "vpcs", "subnet", "subnets", "cidr"},
 	{"build", "compile", "bundle", "package"},
 	{"test", "tests", "check", "verify", "validate", "lint"},
 	{"push", "upload", "put", "sync", "transfer", "commits", "branches", "refs"},
@@ -103,7 +106,8 @@ func init() {
 		"is", "are", "be", "i", "my", "me", "we", "our", "you", "your", "it", "this", "that",
 		"how", "do", "does", "can", "should", "want", "need", "please", "using", "use", "into",
 		"and", "or", "but", "if", "then", "than", "so", "via", "per", "about", "all", "some",
-		"last", "latest", "recent", "previous",
+		"last", "latest", "recent", "previous", "which", "where", "when", "who", "whom",
+		"whose", "what", "why", "inside", "within", "local",
 		"gb", "mb", "tb", "kb", "gib", "mib", "tib",
 	}
 	stopTokens = make(map[string]struct{}, len(stopWords))
@@ -125,4 +129,90 @@ func appendUnique(dst []string, values ...string) []string {
 		dst = append(dst, v)
 	}
 	return dst
+}
+
+// lexiconFor returns the deterministic intent synonyms for tok, including
+// simple inflected forms whose root is in the lexicon. For example
+// "attaching" resolves through "attach" and also includes "attach" itself so
+// a command path containing "attach" matches the query word.
+func lexiconFor(tok string) []string {
+	if synonyms, ok := lexicon[tok]; ok {
+		return synonyms
+	}
+	stem := stemToken(tok)
+	if stem == "" || stem == tok {
+		return nil
+	}
+	if synonyms, ok := lexicon[stem]; ok {
+		return appendUnique([]string{stem}, synonyms...)
+	}
+	return nil
+}
+
+// stemToken maps a simple English inflection to a lexicon root. It is
+// conservative: a stem is returned only when the root already exists in the
+// lexicon, so arbitrary command tokens are never truncated.
+func stemToken(tok string) string {
+	if len(tok) < 4 {
+		return ""
+	}
+	if _, ok := lexicon[tok]; ok {
+		return tok
+	}
+	if strings.HasSuffix(tok, "ies") && len(tok) > 4 {
+		if root := tok[:len(tok)-3] + "y"; lexiconHas(root) {
+			return root
+		}
+	}
+	if strings.HasSuffix(tok, "ing") && len(tok) > 5 {
+		base := tok[:len(tok)-3]
+		for _, candidate := range []string{base, base + "e", undoubleFinal(base)} {
+			if candidate != "" && lexiconHas(candidate) {
+				return candidate
+			}
+		}
+	}
+	if strings.HasSuffix(tok, "ied") && len(tok) > 4 {
+		if root := tok[:len(tok)-3] + "y"; lexiconHas(root) {
+			return root
+		}
+	}
+	if strings.HasSuffix(tok, "ed") && len(tok) > 4 {
+		base := tok[:len(tok)-2]
+		for _, candidate := range []string{base, base + "e", undoubleFinal(base)} {
+			if candidate != "" && lexiconHas(candidate) {
+				return candidate
+			}
+		}
+	}
+	if strings.HasSuffix(tok, "es") && len(tok) > 4 {
+		base := tok[:len(tok)-2]
+		for _, candidate := range []string{base, base + "e"} {
+			if candidate != "" && lexiconHas(candidate) {
+				return candidate
+			}
+		}
+	}
+	if strings.HasSuffix(tok, "s") && len(tok) > 3 {
+		if base := tok[:len(tok)-1]; lexiconHas(base) {
+			return base
+		}
+	}
+	return ""
+}
+
+// lexiconHas reports whether word is a lexicon key.
+func lexiconHas(word string) bool {
+	_, ok := lexicon[word]
+	return ok
+}
+
+// undoubleFinal removes one of a doubled final consonant (runn -> run,
+// stopp -> stop) and returns an empty string when the word does not end in a
+// doubled letter.
+func undoubleFinal(word string) string {
+	if len(word) < 2 || word[len(word)-1] != word[len(word)-2] {
+		return ""
+	}
+	return word[:len(word)-1]
 }

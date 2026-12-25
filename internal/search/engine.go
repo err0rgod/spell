@@ -163,7 +163,10 @@ func analyze(query string) (originals []string, terms []term) {
 		add(term{text: tok, weight: 1.0, prefix: len(tok) >= 3, orig: true})
 	}
 	for _, tok := range originals {
-		for _, syn := range lexicon[tok] {
+		if stem := stemToken(tok); stem != "" && stem != tok {
+			add(term{text: stem, weight: 0.7, prefix: len(stem) >= 3})
+		}
+		for _, syn := range lexiconFor(tok) {
 			if _, isStop := stopTokens[syn]; isStop {
 				continue
 			}
@@ -188,6 +191,7 @@ func buildMatch(terms []term) string {
 type candidate struct {
 	id          string
 	tool        string
+	paramNames  string
 	toolName    string
 	toolAliases string
 	toolSummary string
@@ -336,6 +340,7 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 		toolSet := toSet(textutil.Tokenize(c.tool + " " + c.toolName + " " + c.toolAliases))
 		toolSummarySet := toSet(textutil.Tokenize(c.toolSummary))
 		flagsSet := toSet(textutil.Tokenize(c.flags))
+		flagNameSet := toSet(textutil.Tokenize(c.paramNames))
 		explanationSet := toSet(textutil.Tokenize(c.explanation))
 		examplesSet := toSet(textutil.Tokenize(c.examples))
 		score := c.base * 2.5
@@ -435,12 +440,22 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 					}
 					direct = true
 				}
-				if _, ok := flagsSet[tok]; ok {
-					score += 2.5
-					if best < 0.5 {
-						best = 0.5
+				if _, ok := flagNameSet[tok]; ok {
+					// Flag and argument names are useful when a short query
+					// names an option, but in long natural-language requests
+					// they are a weak incidental signal. Add a small score and
+					// only count coverage for short option-centric queries.
+					score += 1.5
+					if len(originals) <= 3 && best < 0.15 {
+						best = 0.15
 					}
-					direct = true
+				}
+				// Flag and argument descriptions are prose similar to help
+				// text. They provide a small recall signal but must not count
+				// as coverage, or commands with many documented flags would
+				// outrank commands whose path matches the request.
+				if _, ok := flagsSet[tok]; ok {
+					score += 0.15
 				}
 				if _, ok := explanationSet[tok]; ok {
 					score += 0.5
@@ -464,7 +479,7 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 				// literal verb differing.
 				if !direct || (pathRecall && best < 0.7) {
 					if !pathRecall {
-						for _, syn := range lexicon[tok] {
+						for _, syn := range lexiconFor(tok) {
 							if _, isStop := stopTokens[syn]; isStop {
 								continue
 							}
@@ -511,7 +526,7 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 						}
 					} else {
 						foundPathConcept := false
-						for _, syn := range lexicon[tok] {
+						for _, syn := range lexiconFor(tok) {
 							if _, isStop := stopTokens[syn]; isStop {
 								continue
 							}
@@ -534,7 +549,7 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 							}
 						}
 						if !foundPathConcept {
-							for _, syn := range lexicon[tok] {
+							for _, syn := range lexiconFor(tok) {
 								if _, isStop := stopTokens[syn]; isStop {
 									continue
 								}
@@ -638,7 +653,7 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			// signal: "follow redirects" is the documented description of
 			// curl --location even though neither word is in its summary.
 			if strings.Contains(lc(c.flags), joined) || strings.Contains(lc(c.examples), joined) {
-				score += 12.0
+				score += 45.0
 			}
 			// Reward contiguous query bigrams. "create pull request" contains
 			// the bigram "pull request", which appears verbatim in the gh pr
@@ -697,7 +712,7 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 							matchedWord = true
 							break
 						}
-						for _, syn := range lexicon[tok] {
+						for _, syn := range lexiconFor(tok) {
 							if syn == pt {
 								matchedWord = true
 								break
@@ -723,7 +738,7 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 						matchedWord = true
 						break
 					}
-					for _, syn := range lexicon[tok] {
+					for _, syn := range lexiconFor(tok) {
 						if tokenMatchesWord(pt, syn) || strings.HasPrefix(pt, syn) {
 							matchedWord = true
 							break
@@ -811,6 +826,7 @@ func searchCandidates(ctx context.Context, db *sql.DB, match, tool string, candi
 	query := `SELECT c.id, c.tool_id, COALESCE(t.name, ''), COALESCE(t.aliases, ''), COALESCE(t.summary, ''),
        c.path, c.summary, c.intent,
        commands_fts.flags, commands_fts.explanation, commands_fts.examples,
+       COALESCE((SELECT group_concat(p.name || ' ' || p.short, ' ') FROM params p WHERE p.command_id = c.id AND p.kind IN ('flag', 'arg')), ''),
        -bm25(commands_fts, 0.0, 5.0, 10.0, 4.0, 2.0, 1.5, 1.0, 4.0) AS score
 FROM commands_fts JOIN commands c ON c.id = commands_fts.command_id
 LEFT JOIN tools t ON t.id = c.tool_id
@@ -830,7 +846,7 @@ WHERE commands_fts MATCH ?`
 	var candidates []candidate
 	for rows.Next() {
 		var c candidate
-		if err := rows.Scan(&c.id, &c.tool, &c.toolName, &c.toolAliases, &c.toolSummary, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples, &c.base); err != nil {
+		if err := rows.Scan(&c.id, &c.tool, &c.toolName, &c.toolAliases, &c.toolSummary, &c.path, &c.summary, &c.intent, &c.flags, &c.explanation, &c.examples, &c.paramNames, &c.base); err != nil {
 			return nil, fmt.Errorf("scan search hit: %w", err)
 		}
 		candidates = append(candidates, c)
