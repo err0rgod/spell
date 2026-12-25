@@ -59,7 +59,7 @@ jobs:
           cd dist
           tar -czf "spell_${GITHUB_REF_NAME}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz" spell
           rm spell
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: spell-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*
