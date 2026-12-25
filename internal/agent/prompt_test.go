@@ -81,6 +81,52 @@ func TestFormatEntryShowsManyFlagsCompact(t *testing.T) {
 	}
 }
 
+func TestFormatEntryIncludesGoalRelevantOmittedFlags(t *testing.T) {
+	ce := syntheticEntry("docker:run", 100)
+	ce.Tool = spellbook.ToolInfo{ID: "docker", Name: "docker"}
+	ce.Entry.Path = []string{"run"}
+	ce.Entry.Summary = "Create and run a new container from an image"
+	for i := range ce.Entry.Flags {
+		ce.Entry.Flags[i].Description = "Generic container runtime option"
+	}
+	ce.Entry.Flags[35] = spellbook.Flag{Name: "expose", Type: "list", Description: "Expose a port or a range of ports"}
+	ce.Entry.Flags[76] = spellbook.Flag{Name: "publish", Short: "p", Type: "list", Description: "Publish a container's port(s) to the host"}
+	ce.Entry.Flags[77] = spellbook.Flag{Name: "publish-all", Short: "P", Type: "bool", Description: "Publish all exposed ports to random ports"}
+
+	goal := "create a redis container in docker with outbounding the redis default port"
+	block := formatEntry(ce.Tool, ce.Entry, goal)
+	for _, want := range []string{
+		"--expose",
+		"including flags relevant to the goal",
+		"-p, --publish",
+		"Publish a container's port(s) to the host",
+		"-P, --publish-all",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("goal-aware entry block missing %q:\n%s", want, block)
+		}
+	}
+	if strings.Contains(block, "--flag-99") {
+		t.Errorf("generic omitted flag should not be included:\n%s", block)
+	}
+
+	msgs := buildMessages(goal, []contextEntry{ce}, 64000)
+	if user := msgs[1].Content; !strings.Contains(user, "-p, --publish") {
+		t.Errorf("buildMessages dropped the goal-relevant publish flag:\n%s", user)
+	}
+}
+
+func TestFormatEntryWithoutGoalKeepsOriginalCap(t *testing.T) {
+	ce := syntheticEntry("docker:run", 80)
+	block := formatEntry(ce.Tool, ce.Entry)
+	if !strings.Contains(block, "... and 16 more flags") {
+		t.Errorf("cap notice missing:\n%s", block)
+	}
+	if strings.Contains(block, "--flag-64") {
+		t.Errorf("flag beyond cap should stay omitted without a goal:\n%s", block)
+	}
+}
+
 func TestNewAgentDefaultBudget(t *testing.T) {
 	a := New(nil, nil)
 	if a.ContextBudget != 64000 {

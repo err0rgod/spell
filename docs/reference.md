@@ -372,7 +372,10 @@ command instead of searching or downloading anything.
    allocate-address and associate-address, even when large AWS help text would
    otherwise push those entries below the BM25 candidate cutoff. The model
    may only choose tools, commands, and flags that appear there; global flags
-   are listed on service entries and inherited by completion.
+   are listed on service entries and inherited by completion. Entries with
+   many flags show a bounded prefix plus goal-relevant flags from the omitted
+   tail, so options such as publish-style port flags are not hidden by flag
+   order.
 3. Every proposed argv is validated against the spellbook: the tool must
    resolve by name or alias, the command path must exist, every flag must be
    declared for that command, and the entry must be among the retrieved set.
