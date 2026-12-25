@@ -1,0 +1,12 @@
+{
+  "id": "apt",
+  "name": "apt",
+  "aliases": [
+    "apt-get"
+  ],
+  "summary": "Command-line package manager for Debian-based systems",
+  "version": "2.8.4",
+  "source_kind": "help",
+  "source_ref": "apt 2.8.4 (amd64) --help, apt-get --help, apt-cache --help on Ubuntu 24.04",
+  "adapter_version": "1"
+}

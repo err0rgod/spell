@@ -1,0 +1,142 @@
+{
+  "examples": {
+    "update": [
+      {
+        "command": "apt update",
+        "description": "Refresh package index lists"
+      }
+    ],
+    "upgrade": [
+      {
+        "command": "apt upgrade",
+        "description": "Install available upgrades"
+      }
+    ],
+    "full-upgrade": [
+      {
+        "command": "apt full-upgrade",
+        "description": "Upgrade packages, allowing removals"
+      }
+    ],
+    "install": [
+      {
+        "command": "apt install nginx",
+        "description": "Install a package"
+      }
+    ],
+    "reinstall": [
+      {
+        "command": "apt reinstall nginx",
+        "description": "Reinstall a package"
+      }
+    ],
+    "remove": [
+      {
+        "command": "apt remove nginx",
+        "description": "Remove a package"
+      }
+    ],
+    "purge": [
+      {
+        "command": "apt purge nginx",
+        "description": "Remove a package and its configuration files"
+      }
+    ],
+    "autoremove": [
+      {
+        "command": "apt autoremove",
+        "description": "Remove unused automatically installed packages"
+      }
+    ],
+    "search": [
+      {
+        "command": "apt search editor",
+        "description": "Search for packages"
+      }
+    ],
+    "show": [
+      {
+        "command": "apt show nginx",
+        "description": "Show package details"
+      }
+    ],
+    "list": [
+      {
+        "command": "apt list",
+        "description": "List packages"
+      }
+    ],
+    "edit-sources": [
+      {
+        "command": "apt edit-sources",
+        "description": "Edit the package source list"
+      }
+    ],
+    "satisfy": [
+      {
+        "command": "apt satisfy \"foo, bar (>= 1.0)\" \"Conflicts: baz, fuzz\"",
+        "description": "Satisfy dependency strings"
+      }
+    ],
+    "policy": [
+      {
+        "command": "apt policy nginx",
+        "description": "Show package policy settings"
+      }
+    ],
+    "depends": [
+      {
+        "command": "apt depends nginx",
+        "description": "Show package dependencies"
+      }
+    ],
+    "rdepends": [
+      {
+        "command": "apt rdepends nginx",
+        "description": "Show reverse dependencies"
+      }
+    ],
+    "showsrc": [
+      {
+        "command": "apt showsrc nginx",
+        "description": "Show source package records"
+      }
+    ],
+    "clean": [
+      {
+        "command": "apt clean",
+        "description": "Erase downloaded package files"
+      }
+    ],
+    "autoclean": [
+      {
+        "command": "apt autoclean",
+        "description": "Erase old downloaded package files"
+      }
+    ],
+    "source": [
+      {
+        "command": "apt source nginx",
+        "description": "Download package source"
+      }
+    ],
+    "download": [
+      {
+        "command": "apt download nginx",
+        "description": "Download a package file"
+      }
+    ],
+    "changelog": [
+      {
+        "command": "apt changelog nginx",
+        "description": "Show package changelog"
+      }
+    ],
+    "build-dep": [
+      {
+        "command": "apt build-dep nginx",
+        "description": "Install build dependencies"
+      }
+    ]
+  }
+}

@@ -7,6 +7,20 @@
   ],
   "packs": [
     {
+      "tool": "apt",
+      "name": "apt",
+      "aliases": [
+        "apt-get"
+      ],
+      "version": "2.8.4",
+      "summary": "Command-line package manager for Debian-based systems",
+      "entries": 28,
+      "file": "apt.db.gz",
+      "size": 12577,
+      "sha256": "4e6a37de94b523ad7b78a6ec7257f0714bc872f443e58e0e22cc6c10d51bb6da",
+      "digest": "bdaf7554eecf89a2e32b62d6b42b40dcf6748083a68f916157624d3cd6366b69"
+    },
+    {
       "tool": "awscli",
       "name": "aws",
       "version": "1.44.18",
