@@ -136,6 +136,7 @@ func runLookup(ctx context.Context, lib *spellbook.Library, args []string, cfg *
 			return writeJSONValue(w, []hitJSON{})
 		}
 		fmt.Fprintf(w, "No matching commands for %q.\n", query)
+		fmt.Fprintln(w, "Try rephrasing, or use: spell cast \"<goal>\" for a grounded plan.")
 		fmt.Fprintln(w, "Install more tools with: spell add <tool>  (see: spell list)")
 		return nil
 	}
@@ -205,6 +206,8 @@ type hitJSON struct {
 	Path     []string `json:"path"`
 	Summary  string   `json:"summary"`
 	Score    float64  `json:"score"`
+	Example  string   `json:"example,omitempty"`
+	Synopsis string   `json:"synopsis,omitempty"`
 }
 
 // hitsJSON converts search hits to their JSON shape.
@@ -226,6 +229,8 @@ func hitsJSON(hits []search.Hit, names map[string]string) []hitJSON {
 			Path:     path,
 			Summary:  h.Summary,
 			Score:    h.Score,
+			Example:  h.Example,
+			Synopsis: h.Synopsis,
 		})
 	}
 	return out
@@ -254,6 +259,13 @@ func printHits(w io.Writer, hits []search.Hit, names map[string]string, cfg *cli
 			cmd += " " + strings.Join(h.Path, " ")
 		}
 		fmt.Fprintf(w, "%2d. %-24s %s\n", i+1, cmd, h.Summary)
+		if i < 3 {
+			if h.Example != "" {
+				fmt.Fprintf(w, "    Example: %s\n", h.Example)
+			} else if i == 0 && h.Synopsis != "" {
+				fmt.Fprintf(w, "    Usage: %s\n", h.Synopsis)
+			}
+		}
 	}
 	return nil
 }

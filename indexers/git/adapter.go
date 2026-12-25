@@ -6,7 +6,11 @@ package git
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -52,6 +56,10 @@ func (a *Adapter) Index(ctx context.Context, fixtureDir string) (spellbook.Resul
 	if err != nil {
 		return spellbook.Result{}, err
 	}
+	examples, err := loadExamples(fixtureDir)
+	if err != nil {
+		return spellbook.Result{}, err
+	}
 
 	entries := make([]spellbook.Entry, 0, len(help)+1)
 	entries = append(entries, rootEntry(help[""]))
@@ -70,6 +78,10 @@ func (a *Adapter) Index(ctx context.Context, fixtureDir string) (spellbook.Resul
 		e, err := buildEntry(cmd, help[cmd], meta)
 		if err != nil {
 			return spellbook.Result{}, err
+		}
+		if ex := examples[cmd]; len(ex) > 0 {
+			e.Examples = ex
+			e.Normalize()
 		}
 		entries = append(entries, e)
 	}
@@ -159,6 +171,30 @@ func checkUniqueIDs(entries []spellbook.Entry) error {
 		seen[e.ID] = true
 	}
 	return nil
+}
+
+// examplesFile mirrors the optional fixtures/examples.json file. Some git
+// short help pages omit examples that are documented in the local git manual;
+// this fixture stores canonical examples for those commands.
+type examplesFile struct {
+	Examples map[string][]spellbook.Example `json:"examples"`
+}
+
+// loadExamples reads optional fixtures/examples.json. Missing files are
+// allowed so older fixture sets remain valid.
+func loadExamples(fixtureDir string) (map[string][]spellbook.Example, error) {
+	data, err := os.ReadFile(filepath.Join(fixtureDir, "examples.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read examples.json: %w", err)
+	}
+	var parsed examplesFile
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, fmt.Errorf("parse examples.json: %w", err)
+	}
+	return parsed.Examples, nil
 }
 
 // humanize turns a command path into a readable phrase, for example
@@ -315,7 +351,7 @@ var intentSynonyms = map[string]string{
 	"rebase":        "rebase replay rewrite history",
 	"reflog":        "reflog recover history references",
 	"remote":        "remote origin upstream manage repository",
-	"reset":         "reset undo unstage revert discard",
+	"reset":         "reset undo unstage revert discard commit",
 	"restore":       "restore discard recover unstage",
 	"revert":        "revert undo commit rollback",
 	"rev-parse":     "rev parse revision hash query",

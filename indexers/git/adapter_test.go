@@ -174,6 +174,12 @@ func TestIndexCommittedFixtures(t *testing.T) {
 	if !hasHint(reset, "destructive") {
 		t.Error("git:reset missing destructive risk hint")
 	}
+	if len(reset.Examples) == 0 || reset.Examples[0].Command != "git reset --soft HEAD~1" {
+		t.Errorf("git:reset examples = %+v, want canonical soft reset example", reset.Examples)
+	}
+	if !strings.Contains(reset.Intent, "commit") {
+		t.Errorf("git:reset intent = %q, want commit synonym", reset.Intent)
+	}
 	if _, ok := findFlag(commit, "force"); ok {
 		t.Error("git:commit must not document a force flag")
 	}

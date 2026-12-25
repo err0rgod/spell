@@ -9,7 +9,7 @@ import "strings"
 var lexiconGroups = [][]string{
 	{"undo", "revert", "reset", "amend", "restore", "rollback", "discard", "unstage"},
 	{"delete", "remove", "rm", "destroy", "terminate", "purge", "drop", "erase", "wipe", "prune", "uninstall", "teardown", "deprovision"},
-	{"deploy", "publish", "release", "ship", "rollout", "promote", "up"},
+	{"deploy", "publish", "release", "ship", "rollout", "promote", "up", "rollback"},
 	{"list", "ls", "show", "display", "enumerate", "describe", "get", "index", "ps", "print"},
 	{"create", "new", "add", "init", "initialize", "make", "generate", "provision", "allocate", "launch", "run"},
 	{"update", "edit", "modify", "set", "change", "patch", "upgrade"},

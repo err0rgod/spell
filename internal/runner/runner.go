@@ -118,6 +118,9 @@ func IsDestructive(argv []string, riskHints []string) bool {
 	if len(argv) == 0 {
 		return false
 	}
+	if gitIsDestructive(argv) {
+		return true
+	}
 	// Inspect non-flag tokens. A token that looks like a value (contains a
 	// path separator, dot, or starts with a dash) stops the scan of the verb
 	// sequence.
@@ -150,6 +153,92 @@ func IsDestructive(argv []string, riskHints []string) bool {
 		}
 		if i > 6 {
 			break
+		}
+	}
+	return false
+}
+
+// gitIsDestructive catches destructive git invocations whose short flags or
+// argument layout the generic verb/flag scan cannot safely recognize without
+// affecting unrelated tools. In particular -f on git push, -d/-D on git
+// branch, and the "--" path separator on git checkout are destructive here
+// but are ordinary flags in other commands.
+func gitIsDestructive(argv []string) bool {
+	if len(argv) < 2 || !strings.EqualFold(filepathBase(argv[0]), "git") {
+		return false
+	}
+	command := ""
+	args := make([]string, 0, len(argv)-1)
+	for i := 1; i < len(argv); i++ {
+		tok := argv[i]
+		if tok == "-C" || tok == "-c" || tok == "--git-dir" || tok == "--work-tree" || tok == "--namespace" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(tok, "-") {
+			args = append(args, tok)
+			continue
+		}
+		command = strings.ToLower(tok)
+		args = append(args, argv[i+1:]...)
+		break
+	}
+	switch command {
+	case "push":
+		return gitHasLongFlag(args, "force", "force-with-lease", "force-if-includes") ||
+			gitHasShortFlag(args, "f")
+	case "branch":
+		return gitHasLongFlag(args, "delete") || gitHasShortFlag(args, "d", "D")
+	case "checkout":
+		for _, arg := range args {
+			if arg == "--" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// filepathBase returns the final path component of a binary name without
+// importing filepath into the hot runner path.
+func filepathBase(name string) string {
+	name = strings.TrimSpace(name)
+	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
+		name = name[i+1:]
+	}
+	return strings.TrimSuffix(strings.ToLower(name), ".exe")
+}
+
+func gitHasLongFlag(args []string, names ...string) bool {
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "--") {
+			continue
+		}
+		name := strings.TrimPrefix(arg, "--")
+		if eq := strings.IndexByte(name, '='); eq >= 0 {
+			name = name[:eq]
+		}
+		for _, want := range names {
+			if name == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func gitHasShortFlag(args []string, letters ...string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--") || len(arg) < 2 {
+			continue
+		}
+		for _, letter := range letters {
+			if strings.Contains(arg[1:], letter) {
+				return true
+			}
 		}
 	}
 	return false
