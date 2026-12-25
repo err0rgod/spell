@@ -41,7 +41,7 @@ terminal, then run `spell --version`.
 One silent terminal workflow video covers the full loop: offline search,
 command anatomy, Tab completion, and a grounded `spell cast` plan.
 
-[![Watch the Spell terminal demo video](docs/assets/demo-poster.png)](docs/assets/demo.mp4)
+[![Terminal workflow demo of spell: offline search, command anatomy, Tab completion, and a grounded cast plan](docs/assets/demo.gif)](docs/assets/demo.mp4)
 
 [Watch the 23-second silent MP4 demo](docs/assets/demo.mp4).
 It is 1280x720 H.264 with no audio track. The recording uses `spell` v1.6.1 and
