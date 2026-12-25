@@ -78,12 +78,12 @@ jobs:
               sh scripts/install.sh --dir "$HOME_DIR/.local/bin" "$@"
           }
           update --upgrade | grep -q "already up to date"
-          update --downgrade --version v1.8.0 >/dev/null
-          test "$("$BIN" --version)" = "spell v1.8.0"
           if update --upgrade --version v1.8.0 >/dev/null 2>&1; then
             echo "upgrade accepted an older target" >&2
             exit 1
           fi
+          update --downgrade --version v1.8.0 >/dev/null
+          test "$("$BIN" --version)" = "spell v1.8.0"
           if update --downgrade >/dev/null 2>&1; then
             echo "downgrade accepted a missing version" >&2
             exit 1
