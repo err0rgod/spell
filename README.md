@@ -38,40 +38,48 @@ terminal, then run `spell --version`.
 
 ## Demo
 
-`spell cast "undo last commit"` asks the hosted cast agent for a validated
-command. It works without a local API key.
+Real recordings across Cloudflare, GitHub CLI, AWS CLI, Terraform, PowerShell,
+and zsh.
+
+`spell cast "create a github issue and open a pull request"` turns a complex
+multi-step goal into validated GitHub CLI commands from the hosted server. No
+local API key is needed.
 
 <p align="center">
-  <img src="docs/assets/demo-cast.gif" width="760" alt="Terminal demo: spell cast undo last commit returns a validated git revert command">
+  <img src="docs/assets/demo-cast.gif" width="760" alt="Terminal demo: spell cast create a github issue and open a pull request returns gh issue create and gh pr create">
 </p>
 
-`spell "undo last commit"` is deterministic, offline search across every
-installed tool.
+`spell "purge cloudflare cache" -n 5` is deterministic, offline search across
+every installed tool, including deep Cloudflare command trees.
 
 <p align="center">
-  <img src="docs/assets/demo-search.gif" width="760" alt="Terminal demo: spell undo last commit lists ranked commands from installed tools">
+  <img src="docs/assets/demo-search.gif" width="760" alt="Terminal demo: spell purge cloudflare cache lists ranked Cloudflare cache purge, purge-environment, and invalidate commands">
 </p>
 
-PowerShell 7 predictive IntelliSense shows live suggestions as you type; zsh
-gets a live list with bright cyan matching through zsh-autocomplete.
+PowerShell 7 predictive IntelliSense completes complex AWS CLI flags live:
+`spell aws ec2 run-instances --inst` suggests `--instance-type` and related
+options.
 
 <p align="center">
-  <img src="docs/assets/demo-completion.gif" width="760" alt="PowerShell demo: typing spell git comm shows live suggestions from the predictor">
+  <img src="docs/assets/demo-completion.gif" width="760" alt="PowerShell demo: typing spell aws ec2 run-instances --inst suggests AWS instance flags live">
 </p>
 
-Zsh with zsh-autocomplete shows live full command lines as you type, with the
-typed prefix highlighted cyan. `install.sh` sets this up automatically when
-`git` is available.
+Zsh with zsh-autocomplete shows live full command lines as you type. Here
+`spell terraform p` suggests `spell terraform plan` and
+`spell terraform providers`, with the completed prefix highlighted cyan.
+`install.sh` sets this up automatically when `git` is available.
 
 <p align="center">
-  <img src="docs/assets/demo-zsh.gif" width="760" alt="Zsh demo: typing spell git comm shows live full-command suggestions with a cyan prefix">
+  <img src="docs/assets/demo-zsh.gif" width="760" alt="Zsh demo: typing spell terraform p shows live suggestions spell terraform plan and spell terraform providers">
 </p>
 
 ### Video with typing sound
 
-A short polished recording of `spell cast` with mechanical-key typing sound:
+A short polished recording of `spell cast "create a ec2 instance and attach a
+elastic ip"` with mechanical-key typing sound and three validated AWS CLI
+steps:
 
-[![Play the spell cast terminal demo video with typing sound](docs/assets/demo-cast-poster.png)](https://spell.nirbhay.me/demo-cast.mp4)
+[![Play the AWS EC2 cast terminal demo video with typing sound](docs/assets/demo-cast-poster.png)](https://spell.nirbhay.me/demo-cast.mp4)
 
 [Watch the 12-second MP4 demo with sound](https://spell.nirbhay.me/demo-cast.mp4).
 It is 1280x720 H.264 with AAC audio and plays inline in a browser. The file is
