@@ -91,7 +91,7 @@ func runLookup(ctx context.Context, lib *spellbook.Library, args []string, cfg *
 				path = append(path, tok)
 			}
 			if len(path) > 0 || stripped {
-				entry, err := catalog.EntryByPath(ctx, tool.ID, path)
+				entry, err := lookupLongestEntry(ctx, catalog, tool.ID, path)
 				if err == nil {
 					if cfg.jsonOut {
 						return writeEntryJSON(w, entry)
@@ -141,6 +141,29 @@ func runLookup(ctx context.Context, lib *spellbook.Library, args []string, cfg *
 		return nil
 	}
 	return printHits(w, hits, names, cfg)
+}
+
+// lookupLongestEntry resolves path exactly, then falls back to the longest
+// known command-path prefix. This lets users look up a command with trailing
+// operands such as "docker container attach mycontainer" without treating the
+// operand as an unknown subcommand. The empty path only resolves the root
+// entry, preserving flag-only root lookups such as "curl --json".
+func lookupLongestEntry(ctx context.Context, catalog spellbook.Catalog, toolID string, path []string) (*spellbook.Entry, error) {
+	if len(path) == 0 {
+		return catalog.EntryByPath(ctx, toolID, path)
+	}
+	var lastErr error
+	for n := len(path); n >= 1; n-- {
+		entry, err := catalog.EntryByPath(ctx, toolID, path[:n])
+		if err == nil {
+			return entry, nil
+		}
+		if !errors.Is(err, spellbook.ErrNotFound) {
+			return nil, err
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
 
 // availablePackFor reports whether tok names a pack listed in the embedded

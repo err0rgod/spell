@@ -225,7 +225,7 @@ Environment overrides:
 | --- | --- |
 | `spell` | interactive TUI with inline ghost-text autocomplete and a suggestion dropdown |
 | `spell "query"` | deterministic search (use quotes for multiword queries) |
-| `spell git commit --amend` | full anatomy for one command |
+| `spell git commit --amend` | full anatomy for one command; trailing operands resolve the longest known command path, for example `spell docker container attach mycontainer` |
 | `spell cast "goal"` | grounded proposal from the cast agent |
 | `spell cast "goal" -r` | display, confirm, then run proposed commands |
 | `spell list` | list bootstrap, installed, and available tool packs |
