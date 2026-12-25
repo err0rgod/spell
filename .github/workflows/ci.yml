@@ -130,6 +130,6 @@ jobs:
           assert m["schema_version"] == 1, m["schema_version"]
           assert set(m["bootstrap"]) == {"git", "curl"}, m["bootstrap"]
           tools = [p["tool"] for p in m["packs"]]
-          assert len(tools) == len(set(tools)) == 19, tools
+          assert len(tools) == len(set(tools)) == 20, tools
           print("manifest ok:", len(tools), "packs, bootstrap", m["bootstrap"])
           PY

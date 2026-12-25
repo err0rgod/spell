@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"spell/indexers/apt"
 	"spell/indexers/awscli"
 	"spell/indexers/az"
 	"spell/indexers/cloudflare"
@@ -30,6 +31,7 @@ func Adapters() []spellbook.Adapter {
 	return []spellbook.Adapter{
 		git.New(),
 		awscli.New(),
+		apt.New(),
 		cloudflare.New(),
 		render.New(),
 		gh.New(),

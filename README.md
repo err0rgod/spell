@@ -101,10 +101,10 @@ spell                                     # interactive TUI with live suggestion
 ## Tool packs
 
 `spell` embeds a small bootstrap spellbook for `git` and `curl` and installs
-larger tool packs on demand with `spell add <tool>`. There are 19 available
-packs covering 11,997 entries, including AWS CLI, Azure, gcloud, Cloudflare,
+larger tool packs on demand with `spell add <tool>`. There are 20 available
+packs covering 12,025 entries, including AWS CLI, Azure, gcloud, Cloudflare,
 Docker, GitHub CLI, Kubernetes, Terraform, Vercel, Fly.io, Railway, Render,
-Supabase, Stripe, rclone, Netlify, Helm, git, and curl.
+Supabase, Stripe, rclone, Netlify, Helm, apt, git, and curl.
 
 ```sh
 spell list

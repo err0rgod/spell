@@ -486,11 +486,12 @@ binaries, and it is never used at runtime.
 
 ## Indexed tools
 
-Adapter coverage across the 19 available packs in `spellbookdata/packs/`
+Adapter coverage across the 20 available packs in `spellbookdata/packs/`
 (bootstrap packs are embedded in the binary and marked below):
 
 | Tool | Source | Scope |
 | --- | --- | --- |
+| apt | apt 2.8.4 (amd64) help | root plus 27 package manager commands including update, install, remove, purge, and search |
 | git (bootstrap) | local `git help -a` + per-command `-h` | root plus 164 porcelain and common plumbing commands |
 | aws | botocore 1.44.18 service models | all 455 service groups; operations expanded for 55 commonly used services |
 | cloudflare | local CLI help tree (1.0.0-rc.7) | 800 commands across top-level and nested paths |
@@ -511,7 +512,7 @@ Adapter coverage across the 19 available packs in `spellbookdata/packs/`
 | stripe | pinned binary help (1.57.0) | control and resource commands, 119 entries |
 | rclone | pinned binary help (1.76.1) | root with full global flag reference plus 55 commands |
 
-The 19 packs hold 11,997 entries across 19 tools (about 13.8 MB gzipped in
+The 20 packs hold 12,025 entries across 20 tools (about 13.8 MB gzipped in
 total). Only the bootstrap packs are embedded in the binary (git about 293 KB
 and curl about 45 KB gzipped); larger packs are installed on demand with
 `spell add`. Two adapters intentionally curate coverage: aws expands operations
