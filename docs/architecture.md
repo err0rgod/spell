@@ -105,7 +105,10 @@ addressed tool. The TUI and other front ends share this engine.
 
 `internal/agent` retrieves entries with `internal/search`, serializes them as
 grounded context, and asks an OpenAI-compatible endpoint (see
-`internal/config`) for a JSON proposal. Validation in `agent.validate` re-
+`internal/config`) for a JSON proposal. Entry context is bounded per field,
+but flags omitted by the context cap that match specific goal terms are
+appended, and the system prompt tells the model to distinguish similar flags
+by their documented effects. Validation in `agent.validate` re-
 resolves every proposed argv against the spellbook and rejects the whole
 proposal when any step names an unknown tool, command, or flag, or an entry
 outside the retrieved set. The agent never executes anything.
