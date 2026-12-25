@@ -400,17 +400,21 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			best := 0.0
 			strong := false
 			pathExact := false
+			pathWeight := tokWeight
+			if pathWeight > 1.0 {
+				pathWeight = 1.0
+			}
 			if pathRecall {
 				pathExact = hasWord(pathSet, tok)
 			} else {
 				_, pathExact = pathSet[tok]
 			}
 			if pathExact {
-				pathMatchBonus += 15.0
+				pathMatchBonus += 15.0 * pathWeight
 				best = 1.0
 				strong = true
 			} else if len(tok) >= 3 && hasPrefixToken(pathSet, tok) {
-				pathMatchBonus += 6.0
+				pathMatchBonus += 6.0 * pathWeight
 				best = 0.8
 				strong = true
 			}
@@ -419,7 +423,7 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 				// That is as specific as naming the command path, so it earns
 				// the same strong bonus and full coverage.
 				matchedTool = true
-				score += 15.0
+				score += 20.0
 				if best < 1.0 {
 					best = 1.0
 				}
@@ -567,14 +571,14 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 							}
 							if hasWord(pathSet, syn) {
 								score += 5.0
-								pathMatchBonus += 15.0
+								pathMatchBonus += 15.0 * pathWeight
 								best = 1.0
 								foundPathConcept = true
 								break
 							}
 							if hasPrefixToken(pathSet, syn) && len(syn) >= 3 {
 								score += 4.0
-								pathMatchBonus += 6.0
+								pathMatchBonus += 6.0 * pathWeight
 								if best < 0.85 {
 									best = 0.85
 								}
@@ -789,14 +793,19 @@ func (e *Engine) searchTerms(ctx context.Context, originals []string, terms []te
 			}
 			pathCoveredRatio = float64(coveredPath) / float64(len(pathTokens))
 			if pathMatchBonus > 0 {
-				// When most of the command path is unrelated to the query,
-				// discount the literal path-word bonus by the covered share.
-				// Matching the action word at the end of a long unrelated path
-				// (config migrate undo for "undo last commit") should not earn
-				// the same path bonus as a command named for the request.
-				factor := 1.0
-				if pathCoveredRatio < 0.5 {
-					factor = pathCoveredRatio
+				// Discount the literal path-word bonus by the share of the
+				// command path the query explains. Matching only generic
+				// action words in a long unrelated path (create-code-repository
+				// for "create a git repo") should not earn the same bonus as a
+				// command whose whole path is relevant.
+				factor := pathCoveredRatio
+				if len(pathTokens) <= 2 && factor >= 0.5 {
+					// A short command such as "scale deployment" still matches
+					// directly when one of its two path words is in the query.
+					factor = 1.0
+				}
+				if factor > 1.0 {
+					factor = 1.0
 				}
 				score += pathMatchBonus * factor
 			}
