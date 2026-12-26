@@ -19,11 +19,19 @@ Usage:
   spell list                 list installed and available tools
   spell add <tool>...        download and install tool packs
   spell remove <tool>...     remove installed tool packs
-  spell update [tool...]     reinstall installed packs from the source
+  spell update               update Spell to the latest release and reinstall
+                             all installed packs
+  spell update --upgrade [--to TAG]
+                             upgrade Spell to latest or a newer release, then
+                             reinstall installed packs
+  spell update --downgrade --to TAG
+                             downgrade Spell to an older release, then
+                             reinstall installed packs
+  spell update [tool...]     update Spell and reinstall only listed packs
 
-Bootstrap packs (git and curl) are embedded in the spell binary and are always
-available. Packs are verified against the manifest sha256 and schema version
-before they are installed. After installation everything stays offline.
+A local --source directory updates packs only and skips replacing the Spell
+binary. Bootstrap packs (git and curl) are embedded and update with the binary.
+Release archives are verified against SHA256SUMS.txt before replacement.
 `
 
 // defaultHTTPTimeout bounds pack downloads.

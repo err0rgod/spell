@@ -58,8 +58,27 @@ curl -fsSL https://raw.githubusercontent.com/spell-cli/spell/master/scripts/inst
 
 The installers never downgrade or upgrade by accident: `--upgrade`/`-Upgrade`
 only moves to a newer release, and `--downgrade`/`-Downgrade` requires an
-explicit older `--version`/`-Version`. `spell update` refreshes installed tool
-packs; use the installer flags to update the Spell binary itself.
+explicit older `--version`/`-Version`.
+
+Once installed, `spell update` updates the Spell binary itself to the latest
+release when a newer one exists and refreshes installed tool packs. Pass tool
+names to refresh only those installed packs while updating the binary the same
+way. Use `--upgrade [--to TAG]` to allow only a forward update, or
+`--downgrade --to TAG` to install an older release; `--to` is valid only with
+`--upgrade` or `--downgrade`:
+
+```sh
+spell update
+spell update --upgrade
+spell update --upgrade --to v1.8.2
+spell update --downgrade --to v1.8.0
+spell update gh docker
+```
+
+The installer `--upgrade`/`--downgrade` flags remain supported as an
+alternative for updating the Spell binary. See the
+[reference manual](docs/reference.md#tool-packs) for source handling, checksum
+verification, and replacement details.
 
 ## Demo
 
@@ -122,6 +141,11 @@ spell                                     # interactive TUI with live suggestion
   optional live zsh-autocomplete suggestions, fish completions, and PowerShell
   7.2+ predictive IntelliSense through the `SpellPredictor` module and a
   persistent completion daemon.
+- **Self-updating binary and packs.** `spell update` updates the Spell binary
+  itself to the latest release when a newer one exists and refreshes installed
+  tool packs. `--upgrade [--to TAG]` restricts the binary update to a forward
+  move and `--downgrade --to vX.Y.Z` installs an older release (`--to` alone is
+  invalid), and `spell update gh docker` refreshes only the named packs.
 
 ## Tool packs
 

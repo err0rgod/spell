@@ -29,12 +29,14 @@ spell                             interactive mode with inline ghost-text comple
   an intent lexicon, and bounded typo correction produce stable results across
   every installed pack.
 - **Network use is explicit.** `spell add` and `spell update` download verified
-  tool packs (or install from a local source directory), and `spell cast "goal"`
-  retrieves spellbook entries, asks an OpenAI-compatible model to choose among
-  them, and rejects any command that is not grounded in the retrieved entries.
-  Search and lookup never call the network. Cast uses the hosted server at
-  `https://spell.nirbhay.me` (with the server-held provider key) by default
-  when no local API key is configured, and everything else works offline.
+  tool packs (or install from a local source directory), `spell update` also
+  downloads and verifies a newer Spell binary release unless a local pack source
+  is used, and `spell cast "goal"` retrieves spellbook entries, asks an
+  OpenAI-compatible model to choose among them, and rejects any command that is
+  not grounded in the retrieved entries. Search and lookup never call the
+  network. Cast uses the hosted server at `https://spell.nirbhay.me` (with the
+  server-held provider key) by default when no local API key is configured, and
+  everything else works offline.
 - **Execution is guarded.** Commands run as argv, never through a shell, and
   only after display plus confirmation. Destructive commands require typing
   `yes` interactively, and `--yes` never allows a destructive command unless
@@ -101,6 +103,10 @@ predictor files are installed for future use and no pwsh profile is changed.
 `SPELL_NO_COMPLETION`, `SPELL_NO_PREDICTOR`) skip the corresponding steps;
 `-NoCompletion` also skips the predictor module. Releases without predictor
 assets still install: the installer warns, skips the module, and continues.
+
+The installer `--upgrade` and `--downgrade` flags remain supported as an
+alternative to `spell update`, which updates the Spell binary itself and
+refreshes installed packs from inside Spell; see [Tool packs](#tool-packs).
 
 ### Shell completion
 
@@ -218,14 +224,14 @@ go test ./...                                 # run the full test suite
 The spell binary embeds the pack manifest and the small bootstrap packs (git and
 curl by default). Larger tools are installed on demand with `spell add`; see
 [Tool packs](#tool-packs). Bootstrap packs are extracted to
-`os.UserCacheDir()/spell/bootstrap`.
+`os.UserCacheDir()/spell/bootstrap` and update with the spell binary.
 
 Environment overrides:
 
 | Variable | Effect |
 | --- | --- |
 | `SPELL_PACKS_DIR` | installed packs directory (default `os.UserConfigDir()/spell/packs`) |
-| `SPELL_PACKS_URL` | pack source URL or local directory (default `https://github.com/spell-cli/spell/releases/latest/download`) |
+| `SPELL_PACKS_URL` | pack source URL or local directory (default `https://github.com/spell-cli/spell/releases/latest/download`); HTTP sources also serve binary assets and `SHA256SUMS.txt` for `spell update`, while local directories skip binary self-update by default and fail with exit 2 if `--upgrade`, `--downgrade`, or `--to` is passed |
 | `SPELL_PACK_PUBLIC_KEY` | optional Ed25519 public key (base64, hex, or PEM) that enables `packs.json.sig` verification and overrides the embedded key |
 | `SPELL_SPELLBOOK` | path to one SQLite database for development; bypasses installed and bootstrap packs |
 | `SPELL_QUIET` | boolean override for quiet suggestions (same as `spell quiet on` or `off`) |
@@ -242,7 +248,7 @@ Environment overrides:
 | `spell list` | list bootstrap, installed, and available tool packs |
 | `spell add <tool>...` | download, verify, and install tool packs from the pack source |
 | `spell remove <tool>...` | remove installed packs (bootstrap packs cannot be removed) |
-| `spell update [tool...]` | reinstall installed packs from the pack source (all when omitted) |
+| `spell update [tool...]` | update the Spell binary and refresh installed packs (all when omitted; only named installed packs when given) |
 | `spell tool <tool>` | overview of one installed tool: groups and commands |
 | `spell complete --line L --cursor N` | completion suggestions for a partial command line |
 | `spell complete --line L --cursor N --plain` | one completion candidate per line, for shell scripts |
@@ -272,7 +278,20 @@ Flags are parsed anywhere on the line:
   `spell complete`, exact command lookups (`spell gh pr create --json`), and
   `spell cast --json`.
 - `--source URL_OR_DIR`: pack source for `add` and `update`; overrides
-  `SPELL_PACKS_URL`.
+  `SPELL_PACKS_URL`. Local directories skip the `spell update` binary
+  self-update with a note and only refresh packs by default; explicitly
+  combining a local source with `--upgrade`, `--downgrade`, or `--to` fails
+  with an error (exit 2). For HTTP release sources binary assets come from the
+  same source and are pinned to the target `--to` tag when one is selected;
+  custom HTTP sources must publish the release binary archives and
+  `SHA256SUMS.txt` alongside `packs.json` and the pack files, otherwise
+  `spell update` fails and you should use the default release source or a local
+  source directory.
+- `--upgrade`, `--downgrade`, `--to TAG`: control the `spell update` binary
+  update. `--upgrade` allows only a forward update to the latest release or a
+  newer or equal `--to TAG`; `--downgrade` requires `--to TAG` and installs
+  only an older release. `--to` takes a value and is valid only with
+  `--upgrade` or `--downgrade`; `--to` alone is invalid.
 - `--plain`: with `spell complete`, print one candidate token per line for
   shell completion scripts; cannot be combined with `--json`.
 
@@ -322,7 +341,11 @@ source and installed on demand.
 spell list                                  # bootstrap, installed, and available packs
 spell add gh docker aws                     # install packs by tool ID or name
 spell add gh --source ./packs-source        # install from a local directory with packs.json
-spell update                                # reinstall all installed packs
+spell update                                # update the Spell binary and all installed packs
+spell update gh docker                      # update the Spell binary and refresh named packs
+spell update --upgrade                      # forward update the binary if newer, then refresh installed packs
+spell update --upgrade --to v1.8.2          # upgrade the Spell binary to a newer release tag
+spell update --downgrade --to v1.8.0        # downgrade the Spell binary to an older release tag
 spell remove docker                         # remove an installed pack
 ```
 
@@ -331,6 +354,38 @@ at its top level, the same layout published in GitHub release assets. `spell
 add` and `spell update` verify each pack's SHA-256, size, schema version, and
 single advertised tool before installing it; packs already current at the
 source are skipped, and bootstrap packs are never downloaded or removed.
+
+`spell update` updates the Spell binary itself to the latest release when a
+newer one exists, reports `spell is already up to date (vX.Y.Z).` when current,
+and refreshes all installed packs. `spell update [tool...]` updates the binary
+the same way and refreshes only the named installed packs. Bootstrap packs
+(`git` and `curl`) update with the binary.
+
+`--upgrade` explicitly allows only a forward binary update to the latest
+release, or to a newer or equal `--to TAG` target such as `--upgrade --to
+v1.8.2`. A target older than the installed version fails and tells the user to
+use `--downgrade --to`; when the requested target equals the installed version,
+Spell reports that it is already at that version. `--upgrade` still refreshes
+installed packs. `--downgrade` requires `--to vX.Y.Z` and installs only an
+older release; a target newer than the installed version fails, and when the
+target equals the installed version Spell reports that it is already at that
+version. `--downgrade` still refreshes installed packs. `--to` without
+`--upgrade` or `--downgrade` is invalid.
+
+Binary updates download the release archive for the current OS and
+architecture, verify it against `SHA256SUMS.txt`, and safely replace the
+running executable. On Windows the old executable is replaced by a best-effort
+`.old` backup; stale `.old` and `.old.*` backups are cleaned on the next
+update, and a still-running old process may hold its backup until it exits.
+`--source` and `SPELL_PACKS_URL` select the pack source: a local directory
+skips binary self-update with a note and updates only packs by default, while
+explicitly passing `--upgrade`, `--downgrade`, or `--to` with a local source
+fails with an error (exit 2). An HTTP release source also serves the binary
+assets, pinned to the selected target tag when one is given. Custom HTTP release
+sources must publish the release binary archives and `SHA256SUMS.txt` alongside
+`packs.json` and the pack files; a custom HTTP source that served only packs
+will fail `spell update`, so use the default release source or a local source
+directory instead.
 
 ### Pack manifest signature
 

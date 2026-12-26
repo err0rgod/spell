@@ -42,7 +42,15 @@ Tool packs:
   spell list                 list installed and available tools
   spell add <tool>...        install tool packs (git and curl are built in)
   spell remove <tool>...     remove installed tool packs
-  spell update [tool...]     refresh installed packs
+  spell update               update Spell and all installed packs
+  spell update --upgrade [--to TAG]
+                             upgrade Spell to latest or a newer target, then
+                             refresh installed packs
+  spell update --downgrade --to TAG
+                             downgrade Spell to an older target, then refresh
+                             installed packs
+  spell update [tool...]     update Spell and refresh only listed packs
+  (a local --source directory skips the Spell binary update)
 
 Flags:
   -a, --cast     alias for cast
@@ -61,8 +69,12 @@ Flags:
                  completion scripts; cannot be combined with --json)
       --serve    serve completion requests on stdin as newline-delimited
                  JSON for editor and shell predictor integrations
-      --source URL  pack source for add/update (default: GitHub release assets,
-                 override with SPELL_PACKS_URL)
+      --source URL  pack and release source for add/update (default: GitHub
+                 release assets, override with SPELL_PACKS_URL)
+      --upgrade  with update: allow only a newer Spell release
+      --downgrade
+                 with update: install an older Spell release (requires --to)
+      --to TAG   with update: target release tag, for example v1.8.0
       --version  print version and exit
   -h, --help     print this help
 
@@ -156,6 +168,9 @@ type cliConfig struct {
 	plainOut         bool
 	serve            bool
 	source           string
+	upgrade          bool
+	downgrade        bool
+	toVersion        string
 	line             string
 	lineProvided     bool
 	cursor           int
@@ -171,6 +186,7 @@ var flagArity = map[string]bool{
 	"yes": true, "allow-destructive": true,
 	"t": false, "tool": false, "n": false, "limit": false,
 	"json": true, "plain": true, "serve": true, "source": false, "line": false, "cursor": false,
+	"upgrade": true, "downgrade": true, "to": false,
 	"version": true, "h": true, "help": true,
 }
 
@@ -271,7 +287,10 @@ func addFlagVars(fs *flag.FlagSet, cfg *cliConfig) {
 	fs.BoolVar(&cfg.jsonOut, "json", false, "print machine-readable JSON output")
 	fs.BoolVar(&cfg.plainOut, "plain", false, "print one completion candidate per line")
 	fs.BoolVar(&cfg.serve, "serve", false, "serve completion requests on stdin as newline-delimited JSON")
-	fs.StringVar(&cfg.source, "source", "", "pack source for add and update")
+	fs.StringVar(&cfg.source, "source", "", "pack and release source for add and update")
+	fs.BoolVar(&cfg.upgrade, "upgrade", false, "update Spell to a newer release")
+	fs.BoolVar(&cfg.downgrade, "downgrade", false, "update Spell to an older release")
+	fs.StringVar(&cfg.toVersion, "to", "", "target release tag for update")
 	fs.StringVar(&cfg.line, "line", "", "command line to complete (complete subcommand)")
 	fs.IntVar(&cfg.cursor, "cursor", -1, "byte cursor offset into --line (complete subcommand)")
 	fs.BoolVar(&cfg.showVersion, "version", false, "print version")
@@ -532,6 +551,9 @@ func maybeRunPackCommand(ctx context.Context, args []string) (bool, error) {
 	source := merged.source
 	if source == "" {
 		source = strings.TrimSpace(os.Getenv("SPELL_PACKS_URL"))
+	}
+	if sub == "update" {
+		return true, runUpdateCommand(ctx, rest, merged, source)
 	}
 	return true, runPacks(ctx, sub, rest, source, merged.jsonOut)
 }
